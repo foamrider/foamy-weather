@@ -212,10 +212,40 @@ ShellRoot {
       shell.check(a.reportCurrent && a.reportLocation === "60.39, 5.32", "a coordinate label names the current place")
       button.pressed(Qt.RightButton)
       shell.go(function() { return shell.notifications().length === 2 }, "the second summary reaches omarchy-notification-send", function() {
-        Weather.WeatherService.localLocationState = { name: "Bergen", latitude: 60.39, longitude: 5.32 }
-        // Moving keeps the old report under its own name while the new one loads.
-        Weather.WeatherService.localLocationState = { name: "Oslo", latitude: 59.91, longitude: 10.75 }
-        shell.go(function() { return a.configuredLocation === "Oslo" }, "the new place is configured", step2)
+        var hostileName = "Evil\nPlace\u202e\t" + new Array(121).join("B")
+        Weather.WeatherService.localLocationState = { name: hostileName, latitude: 60.39, longitude: 5.32 }
+        var hostileReport = JSON.parse(JSON.stringify(shell.sample))
+        hostileReport.forecast.properties.timeseries[0].data.next_1_hours.summary.symbol_code = "constructor"
+        hostileReport.query = Weather.WeatherService.coordinateQuery
+        hostileReport.locationName = hostileName
+        Weather.WeatherService.report = hostileReport
+        button.pressed(Qt.RightButton)
+        shell.go(function() { return shell.notifications().length === 3 }, "the hostile summary reaches omarchy-notification-send", function() {
+          var originalCatalogs = Kit.FoamyI18n.catalogDirectory
+          Kit.FoamyI18n.catalogDirectory = "file://" + Quickshell.env("FOAMY_OUT") + "/dash-i18n"
+          shell.go(function() { return Kit.FoamyI18n.t("Cloudy") === "--exec" }, "dash-leading test catalog active", function() {
+            Weather.WeatherService.localLocationState = { name: "--app-name=spoof", latitude: 60.39, longitude: 5.32 }
+            var dashReport = JSON.parse(JSON.stringify(shell.sample))
+            dashReport.forecast.properties.timeseries[0].data.next_1_hours.summary.symbol_code = "cloudy"
+            dashReport.query = Weather.WeatherService.coordinateQuery
+            dashReport.locationName = "--app-name=spoof"
+            Weather.WeatherService.report = dashReport
+            button.pressed(Qt.RightButton)
+            shell.go(function() { return shell.notifications().length === 4 }, "the dash-leading summary reaches omarchy-notification-send", function() {
+              Kit.FoamyI18n.catalogDirectory = originalCatalogs
+              shell.go(function() { return Kit.FoamyI18n.t("Cloudy") === "Cloudy" }, "plugin catalogs restored", function() {
+                Weather.WeatherService.localLocationState = { name: "Bergen", latitude: 60.39, longitude: 5.32 }
+                var restored = JSON.parse(JSON.stringify(shell.sample))
+                restored.query = Weather.WeatherService.coordinateQuery
+                restored.locationName = "Bergen"
+                Weather.WeatherService.report = restored
+                // Moving keeps the old report under its own name while the new one loads.
+                Weather.WeatherService.localLocationState = { name: "Oslo", latitude: 59.91, longitude: 10.75 }
+                shell.go(function() { return a.configuredLocation === "Oslo" }, "the new place is configured", step2)
+              })
+            })
+          })
+        })
       })
     })
   }
@@ -473,6 +503,41 @@ ShellRoot {
 """
 
 
+def notification_problems(calls, fields):
+    problems = []
+    if len(calls) != 4:
+        return [f"expected 4 right-click notifications, saw {calls}"]
+    if (
+        calls[0][:3] != ["-g", "\U000f0597", "Weather in Bergen"]
+        or not calls[0][3].startswith("Rain · 13°")
+        or "Humidity" not in calls[0][3]
+        or calls[1][2] != "Weather in selected location"
+    ):
+        problems.append(f"unexpected Bergen/coordinate notifications: {calls[:2]}")
+    hostile_title, hostile_body = calls[2][2], calls[2][3]
+    if (
+        calls[2][:2] != ["-g", "\U000f0590"]
+        or not hostile_title.startswith("Weather in Evil Place BBB")
+        or not hostile_title.endswith("…")
+        or len(hostile_title) > 95
+        or any(ch in hostile_title for ch in ("\n", "\r", "\t", "\u202e"))
+        or not hostile_body.startswith("Cloudy · 13°")
+        or "function" in hostile_body
+    ):
+        problems.append(f"hostile notification was not sanitized/capped: {calls[2]}")
+    dash_title, dash_body = calls[3][2], calls[3][3]
+    if (
+        dash_title.startswith("-")
+        or "--app-name=spoof" not in dash_title
+        or dash_body.startswith("-")
+        or "--exec · 13°" not in dash_body
+    ):
+        problems.append(f"notification positional args started with '-': {calls[3]}")
+    if any(value in field for value in ("60.39", "5.32") for field in fields):
+        problems.append(f"coordinates reached the notification command: {calls}")
+    return problems
+
+
 def main():
     argparse.ArgumentParser(description=__doc__.splitlines()[0]).parse_args()
     host = "4.5"
@@ -489,6 +554,9 @@ def main():
         system_bus="private",
         fakebin={"omarchy-notification-send": notify},
     )
+    dash_i18n = run.out / "dash-i18n"
+    dash_i18n.mkdir(parents=True, exist_ok=True)
+    (dash_i18n / "en.json").write_text('{"Weather in %1": "%1", "Cloudy": "--exec"}\n')
     connectivity = run.base / "connectivity"
     fake_nm.set_connectivity(connectivity, fake_nm.NONE)
     home = run.base / "home"
@@ -524,18 +592,9 @@ def main():
     argv_file = run.out / "notify.argv"
     fields = argv_file.read_text().split("\0")[:-1] if argv_file.exists() else []
     calls = [fields[i : i + 4] for i in range(0, len(fields), 4)]
-    if (
-        len(calls) != 2
-        or calls[0][:3] != ["-g", "\U000f0597", "Weather in Bergen"]
-        or not calls[0][3].startswith("Rain · 13°")
-        or "Humidity" not in calls[0][3]
-        or calls[1][2] != "Weather in selected location"
-    ):
+    for problem in notification_problems(calls, fields):
         run.ok = False
-        print(f"{host}: unexpected right-click notifications: {calls}")
-    if any(value in field for value in ("60.39", "5.32") for field in fields):
-        run.ok = False
-        print(f"{host}: coordinates reached the notification command: {calls}")
+        print(f"{host}: {problem}")
     if run.ok:
         print(f"{host}: {len(checks)} checks passed")
         run.cleanup()

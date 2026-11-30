@@ -6,6 +6,7 @@ import qs.Ui
 import "kit"
 import "kit/FoamyNative.js" as FoamyNative
 import "kit/FoamyPrefs.js" as Prefs
+import "kit/FoamyText.js" as FoamyText
 import "Model.js" as Model
 import "Preferences.js" as Preferences
 
@@ -194,12 +195,15 @@ Panel {
     }
     var wind = Preferences.wind(current.windSpeed, units, FoamyI18n.t, FoamyI18n.number)
     var windDirection = windLabel(current.windDirection)
-    var body = currentDescription + " · " + currentTemperature + "\n" + FoamyI18n.t("Wind") + " " + wind + (windDirection ? " " + windDirection : "") + " · " + FoamyI18n.t("Humidity") + " " + (current.humidity === null ? "—" : FoamyI18n.number(current.humidity) + "%")
+    var rawBody = Model.singleLine(currentDescription + " · " + currentTemperature) + "\n" + Model.singleLine(FoamyI18n.t("Wind") + " " + wind + (windDirection ? " " + windDirection : "") + " · " + FoamyI18n.t("Humidity") + " " + (current.humidity === null ? "—" : FoamyI18n.number(current.humidity) + "%"))
     // A failed reverse lookup can leave a coordinate pair as the location label.
-    var headlineLocation = reportLocation
+    var headlineLocation = Model.singleLine(reportLocation)
     if (!headlineLocation || /^-?[0-9.]+,\s*-?[0-9.]+$/.test(headlineLocation))
       headlineLocation = FoamyI18n.t("selected location")
-    Quickshell.execDetached(["omarchy-notification-send", "-g", conditionIcon, FoamyI18n.t("Weather in %1", [headlineLocation]), body])
+    headlineLocation = FoamyText.cap(headlineLocation, 1, Model.REPLY_LIMITS.location)
+    var headline = Model.notificationArg(FoamyText.cap(Model.singleLine(FoamyI18n.t("Weather in %1", [headlineLocation])), 1, 120))
+    var body = Model.notificationArg(FoamyText.cap(rawBody, 2, 120))
+    Quickshell.execDetached(["omarchy-notification-send", "-g", conditionIcon, headline, body])
   }
 
   function savePreference(key, value) {

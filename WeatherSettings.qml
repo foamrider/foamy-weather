@@ -9,7 +9,7 @@ FoamySettingsPage {
   id: page
 
   required property QtObject controller
-  readonly property QtObject c: controller
+  readonly property var c: controller
   // The FoamyPrefsQueue the controller saves through (null in the
   // preview): a pick it refuses gives way to the saved value at once.
   property QtObject queue: null
@@ -19,12 +19,12 @@ FoamySettingsPage {
 
   saving: c.saving || c.savingLocation
   error: c.settingsError ? FoamyI18n.t(c.settingsError) : c.saveError ? FoamyI18n.t(c.saveError) : ""
-  retryable: c.canRetry
+  retryable: !c.settingsError && c.saveError !== "" && c.canRetry
   onBack: c.cancelEditingLocation()
   onRetry: c.retrySave()
 
   Connections {
-    target: page.c
+    target: page.controller
     ignoreUnknownSignals: true
     function onSearchCleared() {
       locationField.text = ""
@@ -45,15 +45,19 @@ FoamySettingsPage {
     }
 
     Text {
-      visible: page.c.automaticLocation && (page.c.resolvingLocation || page.c.dynamicLocationErrorText !== "")
+      id: locationStatus
+      readonly property bool alert: !page.c.resolvingLocation && page.c.dynamicLocationErrorText !== ""
+      visible: page.c.automaticLocation && (page.c.resolvingLocation || alert)
       width: parent.width
       wrapMode: Text.WordWrap
       textFormat: Text.PlainText
       horizontalAlignment: Text.AlignLeft
       text: page.c.resolvingLocation ? FoamyI18n.t("Finding location…") : page.c.dynamicLocationErrorText
-      color: FoamyPalette.mutedText
+      color: alert ? FoamyPalette.onSurface(FoamyPalette.error) : FoamyPalette.mutedText
       font.family: FoamyStyle.fontFamily
       font.pixelSize: FoamyStyle.font.bodySmall
+      Accessible.role: alert ? Accessible.AlertMessage : Accessible.StaticText
+      Accessible.name: text
     }
 
     SafeTextField {

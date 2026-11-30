@@ -129,7 +129,9 @@ PanelKeyCatcher {
   onTabRequested: function (direction) {
     c.switchPanel(direction)
   }
-  onTextKey: function (text) {
+  onTextKey: function (text, modifiers) {
+    if (!cursor.plain(modifiers))
+      return
     if (text === "s")
       c.startEditingLocation()
     else if (text === "r")
@@ -514,6 +516,7 @@ PanelKeyCatcher {
         }
 
         Label {
+          anchors.left: parent.left
           text: FoamyI18n.t("Three-day forecast")
           visible: view.forecastDays.length > 0
         }
@@ -571,6 +574,7 @@ PanelKeyCatcher {
                   }
                 }
                 Row {
+                  anchors.left: parent.left
                   spacing: Style.space(9)
                   WeatherConditionIcon {
                     width: Style.space(36)
@@ -591,6 +595,7 @@ PanelKeyCatcher {
                   }
                 }
                 Row {
+                  anchors.left: parent.left
                   spacing: Style.space(6)
                   FoamyIcon {
                     width: Style.space(13)
@@ -607,9 +612,18 @@ PanelKeyCatcher {
                 }
               }
               HoverHandler {
+                property point scenePoint
                 cursorShape: Qt.PointingHandCursor
-                onHoveredChanged: if (hovered)
+                onHoveredChanged: if (hovered) {
+                  scenePoint = point.scenePosition
                   cursor.hover(dayCard.index)
+                }
+                onPointChanged: {
+                  var at = point.scenePosition
+                  if (hovered && cursor.byKeys && (at.x !== scenePoint.x || at.y !== scenePoint.y))
+                    cursor.hover(dayCard.index)
+                  scenePoint = at
+                }
               }
               TapHandler {
                 onTapped: view.activate(dayCard.index)

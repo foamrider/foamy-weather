@@ -40,6 +40,7 @@ SHELL = r"""
 import QtQuick
 import QtTest
 import Quickshell
+import Quickshell.Io
 import "harness"
 import "plugin" as Weather
 import "plugin/kit" as Kit
@@ -106,6 +107,7 @@ ShellRoot {
   }
   MockBar { id: bar }
   FoamyWait { id: wait }
+  FileView { id: languageChoice; path: Quickshell.env("OMARCHY_LANGUAGE_FILE") }
 
   Component.onCompleted: {
     // Offline (the fake NetworkManager, main() below): nothing is fetched.
@@ -153,6 +155,10 @@ ShellRoot {
     shell.key(Qt.Key_Right)
     shell.check(a.selectedDayIndex === 1, "an arrow then walks the day cards: day " + a.selectedDayIndex + ", keys with " + shell.named(shell.keys()))
     shell.bandKeys()
+    shell.dayCardPointer()
+    ev.keyClick(Qt.Key_S, Qt.AltModifier, -1)
+    shell.body().textKey("s", Qt.ControlModifier)
+    shell.check(!a.editingLocation, "modified `s` (Alt+S, Ctrl+S) leaves Settings closed")
     shell.key(Qt.Key_S)
     shell.check(a.editingLocation, "`s` then opens Settings again: keys with " + shell.named(shell.keys()))
     shell.searchKeys(function() { shell.leaveFromField(step2) })
@@ -173,6 +179,32 @@ ShellRoot {
     shell.check(settings.hasCursor && JSON.stringify(bordered()) === JSON.stringify(["settings"]), "the arrows on Settings: its keys' border, on it alone: " + JSON.stringify(bordered()))
     shell.key(Qt.Key_Right)
     shell.check(refresh.hasCursor && JSON.stringify(bordered()) === JSON.stringify(["refresh"]), "the arrows on Refresh: its keys' border, on it alone: " + JSON.stringify(bordered()))
+  }
+  // A day card already under a resting pointer reclaims the cursor on a real
+  // pointer move inside it while `cursor.byKeys` is on, and not on a scroll.
+  function dayCardPointer() {
+    var cards = []
+    var walk = function(item) {
+      if (item.modelData !== undefined && item.modelData.hours !== undefined && item.hasCursor !== undefined) cards.push(item)
+      var kids = item.children || []
+      for (var i = 0; i < kids.length; i++) walk(kids[i])
+    }
+    walk(shell.body())
+    cards.sort(function(x, y) { return x.index - y.index })
+    var band = shell.findWhere(shell.body(), function(i) { return i.settingsButton !== undefined && i.settingsHasCursor !== undefined })
+    var settings = band ? band.settingsButton : null
+    var scroll = shell.findWhere(shell.body(), function(i) { return i.contentY !== undefined && i.boundsBehavior !== undefined })
+    shell.check(cards.length >= 2 && settings !== null && scroll !== null, "day cards, Settings and forecast scroll are found")
+    if (cards.length < 2 || !settings || !scroll) return
+    ev.mouseMove(cards[0], cards[0].width / 2, cards[0].height / 2, -1, Qt.NoButton, Qt.NoModifier)
+    shell.check(cards[0].hasCursor && !settings.hasCursor, "the pointer on today's card puts the cursor there")
+    for (var i = 0; i < 10 && !settings.hasCursor; i++) shell.key(Qt.Key_Right)
+    shell.check(settings.hasCursor && settings.border.width === Kit.FoamyStyle.borderWidth, "the arrows move the cursor back to Settings while the pointer rests on today's card")
+    scroll.contentY = 4
+    scroll.contentY = 0
+    shell.check(settings.hasCursor && settings.border.width === Kit.FoamyStyle.borderWidth, "scrolling under the resting pointer keeps the cursor on Settings")
+    ev.mouseMove(cards[0], cards[0].width / 2 + 3, cards[0].height / 2, -1, Qt.NoButton, Qt.NoModifier)
+    shell.check(cards[0].hasCursor && !settings.hasCursor && settings.border.width === 0, "moving the pointer inside today's already-hovered card reclaims the cursor")
   }
   function findWhere(item, match) {
     if (!item) return null
@@ -234,17 +266,71 @@ ShellRoot {
           a.locationSuggestions = []
           // leaveFromField types into the field; start it from an empty search.
           a.clearSearch()
-          next()
+          shell.settingsErrors(next)
         })
       })
     })
   }
 
+  function settingsErrors(next) {
+    var a = shell.panel()
+    var b = shell.body()
+    b.queue.error = "Couldn't save the setting."
+    b.queue.lastFailed = { key: "units", value: "imperial", force: false }
+    var retry = shell.findWhere(shell.page(), function(i) { return i.label === "Retry" && i.iconName === "refresh-cw" })
+    shell.check(a.canRetry && retry !== null && retry.visible, "Retry shows when saveError is the displayed error")
+    a.settingsError = "Choose a location from the search results"
+    shell.check(a.canRetry && retry !== null && !retry.visible, "Retry hides when masked by an unrelated settingsError")
+    a.settingsError = ""
+    shell.check(retry !== null && retry.visible, "Retry returns once settingsError clears")
+    b.queue.lastFailed = null
+    b.queue.error = ""
+    a.savePreference("automaticLocation", true)
+    Weather.WeatherService.dynamicLocationError = "Could not find automatic location"
+    var locStatus = shell.findWhere(shell.page(), function(i) { return i.text === "Could not find automatic location" })
+    var expectedErr = Kit.FoamyPalette.onSurface(Kit.FoamyPalette.error)
+    shell.check(locStatus !== null && locStatus.visible
+      && Qt.colorEqual(locStatus.color, expectedErr)
+      && Kit.FoamyPalette.contrastRatio(locStatus.color, Kit.FoamyPalette.background) >= 4.5
+      && locStatus.Accessible.role === Accessible.AlertMessage,
+      "automatic location error uses readable error colour and AlertMessage: "
+      + (locStatus && (locStatus.color + " role=" + locStatus.Accessible.role)))
+    Weather.WeatherService.locationProc.generation = Weather.WeatherService.locationGeneration
+    Weather.WeatherService.locationProc.command = ["sleep", "5"]
+    Weather.WeatherService.locationProc.running = true
+    shell.go(function() { return a.resolvingLocation }, "resolvingLocation turns true", function() {
+      shell.check(locStatus !== null && locStatus.visible && locStatus.text === "Finding location…"
+        && String(locStatus.color) === String(Kit.FoamyPalette.mutedText)
+        && locStatus.Accessible.role === Accessible.StaticText,
+        "Finding location keeps mutedText and StaticText while resolving")
+      a.savePreference("automaticLocation", false)
+      shell.go(function() { return !a.automaticLocation && !a.resolvingLocation }, "automaticLocation turned back off", next)
+    })
+  }
+
   function step2() {
     var a = shell.panel()
-    shell.key(Qt.Key_Escape)
-    shell.check(!a.opened, "Esc then closes the popup: keys with " + shell.named(shell.keys()))
-    shell.go(function() { return !a.popup.visible }, "the popup is gone", step3)
+    languageChoice.setText("ar\n")
+    shell.go(function() { return Kit.FoamyI18n.rightToLeft }, "Arabic turns RTL on", function() {
+      var weatherBody = shell.find(shell.body(), "weatherBody")
+      var threeDay = shell.findWhere(weatherBody, function(i) { return i.text === "Three-day forecast" })
+      shell.check(threeDay !== null && Math.abs((threeDay.x + threeDay.width) - weatherBody.width) <= 1,
+        "RTL aligns Three-day forecast to the right edge: x=" + (threeDay && threeDay.x) + " w=" + (threeDay && threeDay.width) + " of " + (weatherBody && weatherBody.width))
+      var card = shell.findWhere(weatherBody, function(i) { return i.modelData !== undefined && i.modelData.hours !== undefined && i.index === 0 })
+      var cardCol = shell.findWhere(card, function(i) { return i.spacing !== undefined && i.children && i.children.length === 3 })
+      shell.check(cardCol !== null
+        && Math.abs((cardCol.children[1].x + cardCol.children[1].width) - cardCol.width) <= 1
+        && Math.abs((cardCol.children[2].x + cardCol.children[2].width) - cardCol.width) <= 1,
+        "RTL aligns dayCard inner rows to the right edge: "
+        + (cardCol ? (cardCol.children[1].x + "+" + cardCol.children[1].width + "/" + cardCol.width
+          + ", " + cardCol.children[2].x + "+" + cardCol.children[2].width + "/" + cardCol.width) : "missing"))
+      languageChoice.setText("en\n")
+      shell.go(function() { return !Kit.FoamyI18n.rightToLeft }, "English restores LTR", function() {
+        shell.key(Qt.Key_Escape)
+        shell.check(!a.opened, "Esc then closes the popup: keys with " + shell.named(shell.keys()))
+        shell.go(function() { return !a.popup.visible }, "the popup is gone", step3)
+      })
+    })
   }
 
   // The popup closes while Settings shows (the bar button, a click outside
@@ -276,7 +362,14 @@ ShellRoot {
 
 
 def main():
-    run = harness.Run("4.5", SHELL, plugin=ROOT, prefix="foamy-weather-keys-", system_bus="private")
+    run = harness.Run(
+        "4.5",
+        SHELL,
+        plugin=ROOT,
+        prefix="foamy-weather-keys-",
+        theme=str(KIT / "tests/fixtures/themes/dim-red.toml"),
+        system_bus="private",
+    )
     connectivity = run.base / "connectivity"
     fake_nm.set_connectivity(connectivity, fake_nm.NONE)
     with tempfile.TemporaryDirectory(prefix="foamy-weather-keys-") as scratch:

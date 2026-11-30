@@ -38,50 +38,6 @@ WeatherService.qml: missing-property: Member "locationName" not found on type We
 WeatherService.qml: missing-property: Member "query" not found on type "Process" | onStreamFinished: root.finishWeather(text, root.weatherProc.generation, root.weatherProc.query, root.weatherProc.locationName)
 WeatherService.qml: missing-property: Member "query" not found on type WeatherService::weatherProc with type Process | weatherProc.query = coordinateQuery
 WeatherService.qml: missing-property: Member "requestInput" not found on type WeatherService::weatherProc with type Process | weatherProc.requestInput = String(configuredLocationState.latitude) + "\n" + String(configuredLocationState.longitude) + "\n"
-WeatherSettings.qml: missing-property: Member "animations" not found on type "QObject" | checked: page.c.animations
-WeatherSettings.qml: missing-property: Member "animations" not found on type "QObject" | onClicked: page.c.savePreference("animations", !page.c.animations)
-WeatherSettings.qml: missing-property: Member "automaticLocation" not found on type "QObject" | checked: page.c.automaticLocation
-WeatherSettings.qml: missing-property: Member "automaticLocation" not found on type "QObject" | model: page.c.automaticLocation ? [] : page.c.locationSuggestions
-WeatherSettings.qml: missing-property: Member "automaticLocation" not found on type "QObject" | onClicked: page.c.savePreference("automaticLocation", !page.c.automaticLocation)
-WeatherSettings.qml: missing-property: Member "automaticLocation" not found on type "QObject" | visible: !page.c.automaticLocation
-WeatherSettings.qml: missing-property: Member "automaticLocation" not found on type "QObject" | visible: !page.c.automaticLocation && (page.c.searching || page.c.searchCompleted && !page.c.locationSuggestions.length)
-WeatherSettings.qml: missing-property: Member "automaticLocation" not found on type "QObject" | visible: page.c.automaticLocation && (page.c.resolvingLocation || page.c.dynamicLocationErrorText !== "")
-WeatherSettings.qml: missing-property: Member "canRetry" not found on type "QObject" | retryable: c.canRetry
-WeatherSettings.qml: missing-property: Member "cancelEditingLocation" not found on type "QObject" | onBack: c.cancelEditingLocation()
-WeatherSettings.qml: missing-property: Member "cancelEditingLocation" not found on type "QObject" | page.c.cancelEditingLocation()
-WeatherSettings.qml: missing-property: Member "commitLocation" not found on type "QObject" | page.c.commitLocation()
-WeatherSettings.qml: missing-property: Member "dynamicLocationErrorText" not found on type "QObject" | text: page.c.resolvingLocation ? FoamyI18n.t("Finding location…") : page.c.dynamicLocationErrorText
-WeatherSettings.qml: missing-property: Member "dynamicLocationErrorText" not found on type "QObject" | visible: page.c.automaticLocation && (page.c.resolvingLocation || page.c.dynamicLocationErrorText !== "")
-WeatherSettings.qml: missing-property: Member "locationSuggestions" not found on type "QObject" | model: page.c.automaticLocation ? [] : page.c.locationSuggestions
-WeatherSettings.qml: missing-property: Member "locationSuggestions" not found on type "QObject" | visible: !page.c.automaticLocation && (page.c.searching || page.c.searchCompleted && !page.c.locationSuggestions.length)
-WeatherSettings.qml: missing-property: Member "moveSuggestion" not found on type "QObject" | page.c.moveSuggestion(-1)
-WeatherSettings.qml: missing-property: Member "moveSuggestion" not found on type "QObject" | page.c.moveSuggestion(1)
-WeatherSettings.qml: missing-property: Member "pickSuggestion" not found on type "QObject" | onClicked: page.c.pickSuggestion(modelData)
-WeatherSettings.qml: missing-property: Member "resolvingLocation" not found on type "QObject" | text: page.c.resolvingLocation ? FoamyI18n.t("Finding location…") : page.c.dynamicLocationErrorText
-WeatherSettings.qml: missing-property: Member "resolvingLocation" not found on type "QObject" | visible: page.c.automaticLocation && (page.c.resolvingLocation || page.c.dynamicLocationErrorText !== "")
-WeatherSettings.qml: missing-property: Member "retrySave" not found on type "QObject" | onRetry: c.retrySave()
-WeatherSettings.qml: missing-property: Member "saveError" not found on type "QObject" | error: c.settingsError ? FoamyI18n.t(c.settingsError) : c.saveError ? FoamyI18n.t(c.saveError) : ""
-WeatherSettings.qml: missing-property: Member "saveError" not found on type "QObject" | error: c.settingsError ? FoamyI18n.t(c.settingsError) : c.saveError ? FoamyI18n.t(c.saveError) : ""
-WeatherSettings.qml: missing-property: Member "savePreference" not found on type "QObject" | onClicked: page.c.savePreference("animations", !page.c.animations)
-WeatherSettings.qml: missing-property: Member "savePreference" not found on type "QObject" | onClicked: page.c.savePreference("automaticLocation", !page.c.automaticLocation)
-WeatherSettings.qml: missing-property: Member "savePreference" not found on type "QObject" | page.c.savePreference("units", value)
-WeatherSettings.qml: missing-property: Member "saving" not found on type "QObject" | enabled: !page.c.saving
-WeatherSettings.qml: missing-property: Member "saving" not found on type "QObject" | enabled: !page.c.saving
-WeatherSettings.qml: missing-property: Member "saving" not found on type "QObject" | enabled: !page.c.saving && !page.c.savingLocation
-WeatherSettings.qml: missing-property: Member "saving" not found on type "QObject" | saving: c.saving || c.savingLocation
-WeatherSettings.qml: missing-property: Member "savingLocation" not found on type "QObject" | enabled: !page.c.saving && !page.c.savingLocation
-WeatherSettings.qml: missing-property: Member "savingLocation" not found on type "QObject" | enabled: !page.c.savingLocation
-WeatherSettings.qml: missing-property: Member "savingLocation" not found on type "QObject" | saving: c.saving || c.savingLocation
-WeatherSettings.qml: missing-property: Member "searchCompleted" not found on type "QObject" | visible: !page.c.automaticLocation && (page.c.searching || page.c.searchCompleted && !page.c.locationSuggestions.length)
-WeatherSettings.qml: missing-property: Member "searchEdited" not found on type "QObject" | onTextEdited: page.c.searchEdited(text)
-WeatherSettings.qml: missing-property: Member "searching" not found on type "QObject" | text: page.c.searching ? FoamyI18n.t("Searching…") : FoamyI18n.t("No locations found")
-WeatherSettings.qml: missing-property: Member "searching" not found on type "QObject" | visible: !page.c.automaticLocation && (page.c.searching || page.c.searchCompleted && !page.c.locationSuggestions.length)
-WeatherSettings.qml: missing-property: Member "settingsError" not found on type "QObject" | error: c.settingsError ? FoamyI18n.t(c.settingsError) : c.saveError ? FoamyI18n.t(c.saveError) : ""
-WeatherSettings.qml: missing-property: Member "settingsError" not found on type "QObject" | error: c.settingsError ? FoamyI18n.t(c.settingsError) : c.saveError ? FoamyI18n.t(c.saveError) : ""
-WeatherSettings.qml: missing-property: Member "settingsError" not found on type WeatherSettings::c with type QObject | page.c.settingsError = pasteError
-WeatherSettings.qml: missing-property: Member "suggestionIndex" not found on type "QObject" | hasCursor: index === page.c.suggestionIndex
-WeatherSettings.qml: missing-property: Member "suggestionIndex" not found on type WeatherSettings::c with type QObject | page.c.suggestionIndex = index
-WeatherSettings.qml: missing-property: Member "units" not found on type "QObject" | value: page.c.units
 WeatherView.qml: block-scope-var-declaration: var declaration in block scope is hoisted to function scope | for (var i = 0; i < displayHours.length; i++) {
 WeatherView.qml: confusing-expression-statement: Expression statement has no obvious effect. | font
 WeatherView.qml: confusing-expression-statement: Expression statement has no obvious effect. | font

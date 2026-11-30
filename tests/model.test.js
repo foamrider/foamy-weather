@@ -109,6 +109,26 @@ test("current readings", () => {
   assert.equal(Model.windDirection(current.windDirection), "SV")
 })
 
+test("symbol codes are validated and unknown or prototype keys fall back safely", () => {
+  const symbolFrom = raw => Model.currentCondition({
+    forecast: { properties: { timeseries: [entry("2026-08-21T06:00:00Z", 10, raw)] } }
+  }).symbol
+  assert.equal(symbolFrom("lightssleetshowersandthunder_polartwilight"), "lightssleetshowersandthunder_polartwilight")
+  assert.equal(symbolFrom("x".repeat(48)), "x".repeat(48))
+  for (const hostile of ["--app-name=spoof", "Rain<b>", "UPPER", "a b", "x".repeat(49), "", null, 42, {}, []]) {
+    assert.equal(symbolFrom(hostile), "cloudy", `pointFromEntry rejects ${JSON.stringify(hostile)}`)
+  }
+  for (const key of ["constructor", "toString", "valueOf", "hasOwnProperty", "__proto__", "unknown_symbol", "--app-name=spoof", "_day", "", null, 42, {}]) {
+    assert.equal(Model.descriptionForSymbol(key), "Cloudy", `descriptionForSymbol(${JSON.stringify(key)})`)
+    assert.equal(Model.iconForSymbol(key), "\u{f0590}", `iconForSymbol(${JSON.stringify(key)})`)
+  }
+  assert.equal(Model.singleLine("  \u202eOslo\u202c\n\tSentrum\u0007  "), "Oslo Sentrum")
+  assert.equal(Model.singleLine("\u200e\u2066\n\t\u2069"), "")
+  assert.equal(Model.notificationArg("--app-name=spoof"), " --app-name=spoof")
+  assert.equal(Model.notificationArg("-p"), " -p")
+  assert.equal(Model.notificationArg("Weather in Bergen"), "Weather in Bergen")
+})
+
 test("three days from today", () => {
   const days = Model.forecastDays(parsed, new Date("2026-08-21T08:15:00+02:00"))
   assert.equal(days.length, 3)

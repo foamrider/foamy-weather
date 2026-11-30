@@ -233,6 +233,8 @@ ShellRoot {
     wait.waitFor(function() { return widget.panel.popup.bodyItem !== null && !s.loading && !s.weatherProc.running }, 30000,
       function(ok) {
         if (!ok) return finish()
+        widget.panel.popup.bodyItem.textKey("r", Qt.ControlModifier)
+        check(!s.weatherProc.running && !s.loading, "Ctrl+R in the popup starts no fetch")
         keys.emitTextKey(widget.panel.popup.bodyItem, "r")
         check(forcedFetchRunning(), "`r` in the popup starts a forced fetch: " + JSON.stringify(s.weatherProc.command))
         wait.waitFor(function() { return !s.loading && !s.weatherProc.running }, 30000, keyRefreshed, "the `r` fetch ends")
