@@ -52,8 +52,17 @@ fn read_location(data: &[u8]) -> Option<String> {
     ))
 }
 
-fn read_location_file(path: &Path) -> Option<String> {
-    util::read_regular(path, MAX_LOCATION).and_then(|c| read_location(&c.data))
+fn read_location_file(path: &Path) -> io::Result<Option<String>> {
+    match foamy_helper::fs::read_file_limited(path, MAX_LOCATION) {
+        Ok(data) => Ok(read_location(&data)),
+        Err(error)
+            if error.kind() == io::ErrorKind::NotFound
+                || foamy_helper::io::is_over_limit(&error) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// Links an owner-only copy into place; fails if `path` exists (the
@@ -105,8 +114,13 @@ fn migrate(paths: &Paths) -> ExitCode {
     if util::exists(&paths.location) {
         return ExitCode::SUCCESS;
     }
-    let Some(location) = read_location_file(&paths.legacy) else {
-        return ExitCode::SUCCESS;
+    let location = match read_location_file(&paths.legacy) {
+        Ok(Some(location)) => location,
+        Ok(None) => return ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("Could not read the legacy location: {}", error.kind());
+            return ExitCode::FAILURE;
+        }
     };
     let written = std::fs::create_dir_all(&paths.state_root).and_then(|()| {
         write_no_clobber(
@@ -115,19 +129,14 @@ fn migrate(paths: &Paths) -> ExitCode {
             format!("{location}\n").as_bytes(),
         )
     });
-    match written {
-        Ok(()) if read_location_file(&paths.location).is_some() => ExitCode::SUCCESS,
-        Err(error)
-            if error.kind() == io::ErrorKind::AlreadyExists
-                && read_location_file(&paths.location).is_some() =>
-        {
-            ExitCode::SUCCESS
-        }
-        _ => {
-            eprintln!("Could not migrate the saved location");
-            ExitCode::FAILURE
-        }
+    // A concurrent writer may have installed its own valid location first.
+    if (written.is_ok() || written.is_err_and(|error| error.kind() == io::ErrorKind::AlreadyExists))
+        && matches!(read_location_file(&paths.location), Ok(Some(_)))
+    {
+        return ExitCode::SUCCESS;
     }
+    eprintln!("Could not migrate the saved location");
+    ExitCode::FAILURE
 }
 
 fn set(paths: &Paths) -> ExitCode {
@@ -166,6 +175,28 @@ pub fn main(args: &[OsString]) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn migration_reports_a_legacy_read_failure() {
+        let root =
+            std::env::temp_dir().join(format!("foamy-weather-read-error-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let config = root.join("config");
+        std::fs::write(&config, b"user data").unwrap();
+        // A regular file in the parent path makes open fail even when run as root.
+        let paths = Paths {
+            legacy: config.join("legacy.json"),
+            location: root.join("location.json"),
+            state_root: root.clone(),
+        };
+        let result = migrate(&paths);
+        let preserved = std::fs::read(config).unwrap();
+        let created = paths.location.exists();
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(result, ExitCode::FAILURE);
+        assert_eq!(preserved, b"user data");
+        assert!(!created);
+    }
 
     #[test]
     fn migration_reports_a_failed_write_and_preserves_the_legacy_file() {

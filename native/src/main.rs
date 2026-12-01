@@ -71,8 +71,8 @@
 //!   `Invalid location` on stderr, exit 2.
 //! - `--migrate`: copy a valid legacy location into an absent state file,
 //!   leaving the original intact. An existing state file wins. A concurrent
-//!   writer wins if its location is valid. A failed write or verification
-//!   exits 1 with an error on stderr.
+//!   writer wins if its location is valid. A missing or malformed legacy location is
+//!   skipped. A failed read, write or verification exits 1 with an error on stderr.
 //! - Anything else: usage on stderr, exit 2.
 //!
 //! ## `resolve-location [--force]` (was weather-resolve-location.sh)
