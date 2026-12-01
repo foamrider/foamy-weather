@@ -127,10 +127,12 @@ QtObject {
     locationRetries = 0
     locationGeneration++
     locationProc.running = false
-    if (!automaticLocation && locationErrorShown)
+    if (!automaticLocation && !helperUnavailable && (locationErrorShown || !hasCoordinates))
       setError(hasCoordinates ? "" : "Choose a location to load weather")
     dynamicLocationError = ""
     dynamicLocationErrorValues = []
+    if (automaticLocation && errorMessage === "Choose a location to load weather")
+      setError("")
     if (automaticLocation)
       Qt.callLater(function () {
         root.resolveLocation(false)
@@ -222,7 +224,10 @@ QtObject {
     }
     if (!hasCoordinates) {
       loading = false
-      setError("Choose a location to load weather")
+      if (automaticLocation)
+        resolveLocation(force)
+      else
+        setError("Choose a location to load weather")
       return
     }
     if (weatherProc.running)

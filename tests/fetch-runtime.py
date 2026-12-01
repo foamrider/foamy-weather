@@ -196,6 +196,10 @@ ShellRoot {
         if (!found) return finish()
         check(widget.panel.errorText !== "" && widget.panel.errorText !== s.migrationError,
           "automatic lookup shows its own failure")
+        var locationError = s.dynamicLocationError
+        widget.panel.refresh(true)
+        check(s.errorMessage === locationError, "refresh keeps the GeoClue diagnostic: " + JSON.stringify([s.errorMessage, locationError]))
+        check(s.locationProc.command.indexOf("--force") >= 0, "refresh requests a fresh automatic location: " + JSON.stringify(s.locationProc.command))
         widget.panel.savePreference("automaticLocation", false)
         wait.waitFor(function() { return !s.automaticLocation }, 10000, restoreManual,
           "return to manual mode without coordinates")
