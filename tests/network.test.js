@@ -42,7 +42,7 @@ function fixture() {
     helperUnavailable:false, FoamyNative, requestUserAgent:"", preferencesReady:true,
     automaticLocation:true, weatherGeneration:0, locationGeneration:0, coordinateQuery:"12,34",
     configuredLocation:"Example", errorMessage:"", errorValues:[], Model,
-  }, ["forecastCommand", "refresh", "resolveLocation", "scheduleRetry", "setError", "finishWeather"]);
+  }, ["forecastCommand", "refresh", "refreshForecast", "resolveLocation", "scheduleRetry", "setError", "finishWeather"]);
 }
 test("offline refresh preserves cached weather and starts no remote helper", () => {
   const c = fixture(); c.refresh(true); c.resolveLocation(true);
@@ -77,7 +77,7 @@ test("a missing helper (exit 127) is reported once and nothing retries", () => {
     dynamicLocationErrorValues: [], weatherProc: { running: false }, hasCoordinates: true, automaticLocation: true,
     locationProc: { running: false }, configuredLocationState: { latitude: 12, longitude: 34 }, pluginDir: "/fixture",
     requestUserAgent: "", weatherGeneration: 0, locationGeneration: 0, Model },
-    ["helperExited", "setError", "refresh", "resolveLocation", "finishWeather", "scheduleRetry"]);
+    ["helperExited", "setError", "refresh", "refreshForecast", "resolveLocation", "finishWeather", "scheduleRetry"]);
   assert.equal(c.helperExited(1), false);
   assert.equal(c.helperUnavailable, false);
   c.finishWeather("", 0, "12,34", "");

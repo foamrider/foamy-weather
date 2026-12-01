@@ -197,6 +197,9 @@ ShellRoot {
         check(widget.panel.errorText !== "" && widget.panel.errorText !== s.migrationError,
           "automatic lookup shows its own failure")
         var locationError = s.dynamicLocationError
+        s.locationProc.command = []
+        s.refreshTimer.triggered()
+        check(s.locationProc.command.length === 0, "the forecast timer leaves automatic location on its own schedule")
         widget.panel.refresh(true)
         check(s.errorMessage === locationError, "refresh keeps the GeoClue diagnostic: " + JSON.stringify([s.errorMessage, locationError]))
         check(s.locationProc.command.indexOf("--force") >= 0, "refresh requests a fresh automatic location: " + JSON.stringify(s.locationProc.command))

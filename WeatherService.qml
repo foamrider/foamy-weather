@@ -117,7 +117,7 @@ QtObject {
       weatherProc.running = false
     } else {
       Qt.callLater(function () {
-        root.refresh(false)
+        root.refreshForecast(false)
       })
     }
   }
@@ -218,15 +218,19 @@ QtObject {
   }
 
   function refresh(force) {
+    if (automaticLocation && !hasCoordinates)
+      resolveLocation(force)
+    refreshForecast(force)
+  }
+
+  function refreshForecast(force) {
     if (!networkReady || helperUnavailable) {
       loading = false
       return
     }
     if (!hasCoordinates) {
       loading = false
-      if (automaticLocation)
-        resolveLocation(force)
-      else
+      if (!automaticLocation)
         setError("Choose a location to load weather")
       return
     }
@@ -361,7 +365,7 @@ QtObject {
     running: root.networkReady
     repeat: true
     triggeredOnStart: true
-    onTriggered: root.refresh(false)
+    onTriggered: root.refreshForecast(false)
   }
 
   property Timer locationTimer: Timer {
@@ -379,7 +383,7 @@ QtObject {
 
   property Timer retryTimer: Timer {
     interval: 2500
-    onTriggered: root.refresh(true)
+    onTriggered: root.refreshForecast(true)
   }
 
   property Timer locationRetryTimer: Timer {
@@ -420,7 +424,7 @@ QtObject {
       if (root.weatherRestart) {
         root.weatherRestart = false
         Qt.callLater(function () {
-          root.refresh(false)
+          root.refreshForecast(false)
         })
       }
     }
