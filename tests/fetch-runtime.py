@@ -190,6 +190,22 @@ ShellRoot {
     if (!ok) return finish()
     check(widget.panel.errorText === "Could not migrate the saved location",
       "manual mode explains why the saved place needs recovery: " + widget.panel.errorText)
+    widget.panel.savePreference("automaticLocation", true)
+    wait.waitFor(function() { return s.dynamicLocationError !== "" && !s.resolvingLocation }, 15000,
+      function(found) {
+        if (!found) return finish()
+        check(widget.panel.errorText !== "" && widget.panel.errorText !== s.migrationError,
+          "automatic lookup shows its own failure")
+        widget.panel.savePreference("automaticLocation", false)
+        wait.waitFor(function() { return !s.automaticLocation }, 10000, restoreManual,
+          "return to manual mode without coordinates")
+      }, "the first automatic lookup fails")
+  }
+
+  function restoreManual(ok) {
+    if (!ok) return finish()
+    check(widget.panel.errorText === "Could not migrate the saved location",
+      "manual recovery returns after a failed automatic lookup: " + widget.panel.errorText)
     shell.errors = []
     s.localLocationState = { name: "Place B", latitude: places.B[1], longitude: places.B[2] }
     wait.waitFor(function() { arrived.reload(); return arrived.text() !== "" }, 30000, slowRunning,
@@ -412,7 +428,11 @@ def main():
             # GeoClue's demo prints the position and keeps running; the helper
             # reads it and stops it at its deadline.
             geoclue = run.base / "where-am-i"
-            geoclue.write_text("#!/bin/sh\n" + f"printf '%s\\n' 'Latitude: {GEOCLUE[0]}°' 'Longitude: {GEOCLUE[1]}°'\n")
+            geoclue.write_text(
+                "#!/bin/sh\n"
+                + 'if [ ! -e "$HOME/geoclue-tried" ]; then touch "$HOME/geoclue-tried"; exit 1; fi\n'
+                + f"printf '%s\\n' 'Latitude: {GEOCLUE[0]}°' 'Longitude: {GEOCLUE[1]}°'\n"
+            )
             geoclue.chmod(0o755)
             connectivity = run.base / "connectivity"
             fake_nm.set_connectivity(connectivity, fake_nm.NONE)

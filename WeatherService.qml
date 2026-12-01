@@ -127,6 +127,8 @@ QtObject {
     locationRetries = 0
     locationGeneration++
     locationProc.running = false
+    if (!automaticLocation && locationErrorShown)
+      setError(hasCoordinates ? "" : "Choose a location to load weather")
     dynamicLocationError = ""
     dynamicLocationErrorValues = []
     if (automaticLocation)
@@ -185,7 +187,10 @@ QtObject {
     }))
   }
 
-  function setError(key, values) {
+  property bool locationErrorShown: false
+
+  function setError(key, values, fromLocation) {
+    locationErrorShown = fromLocation === true
     errorMessage = String(key || "")
     errorValues = Array.isArray(values) ? values.map(String) : []
   }
@@ -300,7 +305,7 @@ QtObject {
       dynamicLocationError = resolved.error || "Could not read automatic location"
       dynamicLocationErrorValues = resolved.errorValues
       if (!hasCoordinates)
-        setError(dynamicLocationError, dynamicLocationErrorValues)
+        setError(dynamicLocationError, dynamicLocationErrorValues, true)
       // Automatic location needs its own recovery; weather cannot load without it.
       if (networkReady && automaticLocation && locationRetries < 3) {
         locationRetryTimer.interval = 2500 * Math.pow(2, locationRetries++)
