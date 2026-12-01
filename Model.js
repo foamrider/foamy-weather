@@ -61,6 +61,30 @@ function inRange(value, bound) {
   return typeof value === "number" && isFinite(value) && value >= -bound && value <= bound
 }
 
+function locationRequest(place) {
+  return JSON.stringify({ name: place.name, latitude: place.latitude, longitude: place.longitude }) + "\n"
+}
+
+// Quickshell writes UTF-8 to stdin. Count bytes after JSON escaping,
+// including the newline, against location --set's 64 KiB read limit.
+function fitsLocationRequest(place) {
+  var limit = 65536
+  if (place.name.length >= limit) return false
+  var name = place.name
+  var bytes = locationRequest(place).length
+  for (var i = 0; i < name.length && bytes <= limit; i++) {
+    var code = name.charCodeAt(i)
+    if (code >= 0xd800 && code <= 0xdbff) {
+      var low = name.charCodeAt(++i)
+      if (!(low >= 0xdc00 && low <= 0xdfff)) return false
+      bytes += 2
+    } else if (code >= 0xdc00 && code <= 0xdfff) return false
+    else if (code >= 0x800) bytes += 2
+    else if (code >= 0x80) bytes++
+  }
+  return bytes <= limit
+}
+
 function parseGeocodingResults(raw) {
   try {
     var data = JSON.parse(String(raw || "{}"))
@@ -70,13 +94,13 @@ function parseGeocodingResults(raw) {
     for (var i = 0; i < results.length && out.length < SEARCH_RESULTS; i++) {
       var result = results[i]
       if (!result || typeof result !== "object" || typeof result.name !== "string" || !result.name
-        || !inRange(result.latitude, 90) || !inRange(result.longitude, 180)) continue
+        || !inRange(result.latitude, 90) || !inRange(result.longitude, 180) || !fitsLocationRequest(result)) continue
       var region = [result.admin1, result.country].filter(function(part) {
         return typeof part === "string" && part !== ""
       }).join(", ")
       out.push({
         name: result.name,
-        description: region,
+        description: plainText(region, 256),
         latitude: result.latitude,
         longitude: result.longitude
       })

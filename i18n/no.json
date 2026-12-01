@@ -28,6 +28,7 @@
   "Choose location": "Velg sted",
   "Choose a location to load weather": "Velg et sted for å hente værdata",
   "Choose a location from the search results": "Velg et sted fra søkeresultatene",
+  "Could not migrate the saved location": "Kunne ikke flytte det lagrede stedet",
   "Could not save the location": "Kunne ikke lagre stedet",
   "Could not find automatic location": "Kunne ikke finne automatisk posisjon",
   "Could not read automatic location": "Kunne ikke lese automatisk posisjon",

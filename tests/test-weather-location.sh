@@ -57,7 +57,7 @@ location_file="$XDG_STATE_HOME/omarchy/settings/foamy-weather-location.json"
 legacy_file="$XDG_CONFIG_HOME/omarchy/weather-location.local.json"
 mkdir -p "$(dirname "$legacy_file")"
 
-# Migration: a valid legacy file moves to state once, owner-only.
+# Migration: a valid legacy file is copied to state once, owner-only.
 "${location_writer[@]}" --migrate || fail "migrate without any file must succeed"
 [[ ! -e $location_file ]] || fail "migrate without a legacy file created a location"
 printf '%s\n' '{"name":"Old Town","latitude":59.91,"longitude":10.75,"extra":true}' >"$legacy_file"
@@ -66,7 +66,7 @@ chmod 644 "$legacy_file"
 jq -e '. == {name: "Old Town", latitude: 59.91, longitude: 10.75}' "$location_file" >/dev/null \
   || fail "legacy location was not migrated"
 [[ $(stat -c %a "$location_file") == 600 ]] || fail "migrated location must be owner-only"
-[[ ! -e $legacy_file ]] || fail "legacy location was not removed after migrating"
+jq -e '.extra == true' "$legacy_file" >/dev/null || fail "migration discarded extra legacy data"
 [[ -z $(find "$XDG_STATE_HOME/omarchy/settings" -name '.*') ]] || fail "migrate left a temp file"
 
 # Both present: the state file wins. A legacy file that holds another place
@@ -77,7 +77,7 @@ jq -e '.name == "Old Town"' "$location_file" >/dev/null || fail "legacy location
 jq -e '.name == "Newer"' "$legacy_file" >/dev/null || fail "a different legacy location was removed"
 printf '%s\n' '{"longitude":10.75,"name":"Old Town","latitude":59.91,"extra":1}' >"$legacy_file"
 "${location_writer[@]}" --migrate || fail "migrate with the same location failed"
-[[ ! -e $legacy_file ]] || fail "an already migrated legacy location was not removed"
+jq -e '.extra == 1' "$legacy_file" >/dev/null || fail "migration discarded an edit to the same place"
 
 # An invalid legacy file is left alone, and so is an unreadable state file.
 rm -f "$location_file" "$legacy_file"

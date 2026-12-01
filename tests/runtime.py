@@ -1,7 +1,7 @@
 """Load the real plugin offscreen on Omarchy 4.5 (foamy-kit harness) and check
 the shared service, leader election, lazy popup body, settings read through
 the schema and saving (a Units pick the save queue refuses gives way to the
-saved choice at once), moving a legacy searched location to state, report
+saved choice at once), copying a legacy searched location to state, report
 retention across a location change, the hourly header, the bar button (a
 left click opens, a right click sends the summary to
 omarchy-notification-send without coordinates, a middle click and `r` start
@@ -178,7 +178,7 @@ ShellRoot {
     shell.check(prefs.refreshMinutes === 30 && Weather.WeatherService.refreshTimer.interval === 30 * 60 * 1000
       && prefs.locationRefreshMinutes === 15, "invalid intervals read as the defaults: " + JSON.stringify(prefs))
     shell.check(Weather.WeatherService.requestUserAgent === "example-agent/1.0", "agent trimmed after the schema read")
-    // The seeded legacy file (main() below) was moved to state and read.
+    // The seeded legacy file (main() below) was copied to state and read.
     shell.check(Weather.WeatherService.localLocationState.latitude === 69.65, "legacy searched location migrated and read: "
       + JSON.stringify(Weather.WeatherService.localLocationState))
     shell.check(!a.popup.bodyItem && !b.popup.bodyItem, "popup bodies are lazy")
@@ -581,9 +581,9 @@ def main():
         print(f"{host}: requests went out while offline: {requests}")
     checks = [line.split("FOAMY OK ", 1)[1] for line in run.log.splitlines() if "FOAMY OK " in line]
     state = home / ".local/state/omarchy/settings/foamy-weather-location.json"
-    if legacy.exists() or not state.exists() or (state.stat().st_mode & 0o777) != 0o600:
+    if not legacy.is_file() or not state.is_file() or (state.stat().st_mode & 0o777) != 0o600:
         run.ok = False
-        print(f"{host}: the legacy location was not moved to an owner-only state file")
+        print(f"{host}: the legacy location was not copied to an owner-only state file")
     # The service entry reads shell.json and never writes it (only the bar saves).
     if shell_json.read_bytes() != shell_json_bytes:
         run.ok = False

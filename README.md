@@ -122,9 +122,9 @@ The searched location is stored, owner-only, in
 `$XDG_STATE_HOME` when set); without one, the stock weather location
 (`weather.json` in the same directory) is used. Earlier versions kept it in
 `~/.config/omarchy/weather-location.local.json`: when the widget starts, a
-valid file there is copied to the new place, checked, and then removed. If
-both exist the new file wins; the old one is removed only when it holds the
-same place, so a different or invalid old file is left alone.
+valid location there is copied to state if the new file does not exist. The
+original stays in config so edits and extra fields survive the migration.
+An existing state file takes precedence.
 
 ## Privacy and network use
 

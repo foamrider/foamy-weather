@@ -69,13 +69,10 @@
 //!
 //! - `--set`: the location from stdin replaces the file atomically. Invalid:
 //!   `Invalid location` on stderr, exit 2.
-//! - `--migrate`: no legacy file: exit 0. A valid state file wins; the
-//!   legacy file is removed only when it holds the same location (compared
-//!   after validation, so key order and extra keys don't matter), else it is
-//!   left alone, as it is when either file is invalid (exit 0). Else the legacy location is linked into place
-//!   without replacing a file that appeared meanwhile (a concurrent `--set`
-//!   wins; exit 0), read back (exit 1 if it differs), and the legacy file is
-//!   removed.
+//! - `--migrate`: copy a valid legacy location into an absent state file,
+//!   leaving the original intact. An existing state file wins. A concurrent
+//!   writer wins if its location is valid. A failed write or verification
+//!   exits 1 with an error on stderr.
 //! - Anything else: usage on stderr, exit 2.
 //!
 //! ## `resolve-location [--force]` (was weather-resolve-location.sh)

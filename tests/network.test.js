@@ -11,9 +11,12 @@ function controller(values, functions) {
   const qml = service;
   const context = vm.createContext(values);
   context.root = context;
+  context.forecastProcess = context.weatherProc;
   // Exercise the controller's production functions with observable process/timer boundaries.
   for (const name of functions) {
-    const start = qml.indexOf("function " + name + "(");
+    const declaration = "function " + name + "(";
+    const property = "property var " + name + ": function (";
+    const start = qml.includes(declaration) ? qml.indexOf(declaration) : qml.indexOf(property);
     assert.ok(start >= 0, "Missing controller function: " + name);
     let end = qml.indexOf("{", start) + 1;
     let depth = 1;
@@ -22,7 +25,7 @@ function controller(values, functions) {
       if (qml[end] === "}") depth--;
       end++;
     }
-    vm.runInContext(qml.slice(start, end), context);
+    vm.runInContext(qml.slice(start, end).replace(property, declaration), context);
   }
   return context;
 }
@@ -39,7 +42,7 @@ function fixture() {
     helperUnavailable:false, FoamyNative, requestUserAgent:"", preferencesReady:true,
     automaticLocation:true, weatherGeneration:0, locationGeneration:0, coordinateQuery:"12,34",
     configuredLocation:"Example", errorMessage:"", errorValues:[], Model,
-  }, ["refresh", "resolveLocation", "scheduleRetry", "setError", "finishWeather"]);
+  }, ["forecastCommand", "refresh", "resolveLocation", "scheduleRetry", "setError", "finishWeather"]);
 }
 test("offline refresh preserves cached weather and starts no remote helper", () => {
   const c = fixture(); c.refresh(true); c.resolveLocation(true);

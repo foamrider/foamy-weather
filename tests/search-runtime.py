@@ -52,6 +52,7 @@ import "plugin" as Weather
 ShellRoot {
   id: shell
   property int failures: 0
+  property var saveCommand
   property int step: 0
   property var widget: null
   // Condition waits with one generous limit for the whole run (a loaded
@@ -109,7 +110,18 @@ ShellRoot {
         shell.check(a.settingsError === "", "a cancelled search is not reported as failed: " + JSON.stringify(a.settingsError))
         shell.check(a.locationSuggestions.length === 1 && a.locationSuggestions[0].name === "Oslo",
           "the new search shows its results: " + JSON.stringify(a.locationSuggestions))
-        // Enter saves the result under the cursor through the helper.
+        shell.saveCommand = a.locationSaveCommand
+        a.locationSaveCommand = ["/nonexistent/foamy-weather-wrapper"]
+        a.commitLocation()
+        shell.step = 20
+        break
+      case 20:
+        if (a.savingLocation) return
+        shell.check(a.settingsError === "Could not save the location" && a.locationSuggestions.length === 1,
+          "a failed launch keeps the chosen place available for retry")
+        a.locationSaveCommand = shell.saveCommand
+        shell.step = 2
+        // Enter retries the result under the cursor through the helper.
         a.commitLocation()
         shell.check(a.savingLocation, "Enter starts saving the chosen place")
         shell.step++

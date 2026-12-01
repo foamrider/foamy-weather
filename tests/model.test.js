@@ -185,6 +185,12 @@ test("search replies are untrusted", () => {
     place("Text", "59.91", 10.75), place("North", 91, 0), place("East", 0, 181), place("Gone", null, 0),
     place({ name: "Object" }, 1, 1), place("", 1, 1), null, "Oslo", place("Kept", -90, 180)
   ] })).map(result => result.name), ["Kept"])
+  // Include escaped characters, UTF-8 and the terminating newline in the save limit.
+  const room = 65536 - Buffer.byteLength(JSON.stringify(place("", 1, 1)) + "\n")
+  const exact = "ø".repeat(Math.floor(room / 2)) + "a".repeat(room % 2)
+  const sizes = ["broken\ud800", exact + "x", '"'.repeat(room), "🌦".repeat(room / 4 + 1), exact, "Town"]
+  const offered = Model.parseGeocodingResults(JSON.stringify({ results: sizes.map(name => place(name, 1, 1)) }))
+  assert.deepEqual(offered.map(item => item.name.length), [exact.length, 4])
   const many = Array.from({ length: 2000 }, (_, i) => place("Place " + i, 1, 1))
   assert.deepEqual(Model.parseGeocodingResults(JSON.stringify({ results: many })).map(result => result.name),
     ["Place 0", "Place 1", "Place 2", "Place 3", "Place 4"])

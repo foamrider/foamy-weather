@@ -80,6 +80,7 @@ ShellRoot {
   property var reports: []
   property var errors: []
   // How many times the forecast helper started.
+  property var forecastCommand
   property int fetches: 0
   readonly property var s: Weather.WeatherService
   function check(ok, what) { if (!ok) { failures++; console.log("FOAMY FAIL " + what) } else console.log("FOAMY OK " + what) }
@@ -157,16 +158,27 @@ ShellRoot {
         + Networking.connectivity)
       check(!s.networkReady && shell.fetches === 0 && s.report === null, "offline: nothing is fetched: "
         + shell.fetches + " fetches")
+      shell.forecastCommand = s.forecastCommand
+      s.forecastCommand = function(force) { return ["/nonexistent/foamy-weather-wrapper"] }
       console.log("FOAMY OFFLINE CHECKED")
-      wait.waitFor(function() { return s.reportCurrent && !s.loading }, 30000, firstReport,
-        "the network comes back: place A's forecast arrives")
+      wait.waitFor(function() { return !s.loading && s.retryTimer.running }, 15000, retryLaunch,
+        "the unavailable forecast wrapper clears loading and schedules a retry")
     })
+  }
+
+  function retryLaunch(ok) {
+    if (!ok) return finish()
+    check(s.errorMessage === "Could not read weather data", "a failed forecast launch is visible")
+    s.forecastCommand = shell.forecastCommand
+    wait.waitFor(function() { return s.reportCurrent && !s.loading }, 30000, firstReport,
+      "the wrapper is available again: place A's forecast arrives")
   }
 
   function firstReport(ok) {
     if (!ok) return finish()
     check(s.report.locationName === "Place A" && s.errorMessage === "", "online: the place's forecast is shown: "
       + JSON.stringify([s.report.locationName, s.errorMessage]))
+    shell.errors = []
     s.localLocationState = { name: "Place B", latitude: places.B[1], longitude: places.B[2] }
     wait.waitFor(function() { arrived.reload(); return arrived.text() !== "" }, 30000, slowRunning,
       "place B's request reaches MET")

@@ -78,7 +78,7 @@ Panel {
   // The place the shown report belongs to: while a new location loads, the
   // previous report stays up under its own name.
   readonly property string reportLocation: report && !reportCurrent ? String(report.locationName || "") : configuredLocation
-  readonly property string errorMessage: WeatherService.errorMessage
+  readonly property string errorMessage: WeatherService.migrationError || WeatherService.errorMessage
   readonly property string errorText: errorMessage ? FoamyI18n.t(errorMessage, WeatherService.errorValues) : ""
   readonly property bool errorIsStale: errorMessage === "Showing last known weather"
   readonly property string statusText: report && !reportCurrent && loading ? (configuredLocation ? FoamyI18n.t("Loading weather for %1…", [configuredLocation]) : FoamyI18n.t("Loading weather for the new location…")) : ""
@@ -101,6 +101,7 @@ Panel {
   readonly property bool saving: prefs.busy
   readonly property string saveError: prefs.error
   readonly property bool canRetry: prefs.canRetry
+  property var locationSaveCommand: FoamyNative.command(pluginDir, Model.HELPER, ["location", "--set"])
   property bool savingLocation: false
   property string settingsError: ""
   property var locationSuggestions: []
@@ -271,13 +272,9 @@ Panel {
   function pickSuggestion(suggestion) {
     if (!suggestion || savingLocation || automaticLocation)
       return
+    settingsError = ""
     savingLocation = true
-    locationSaveProc.command = FoamyNative.command(pluginDir, Model.HELPER, ["location", "--set"])
-    locationSaveProc.requestInput = JSON.stringify({
-      name: suggestion.name,
-      latitude: suggestion.latitude,
-      longitude: suggestion.longitude
-    }) + "\n"
+    locationSaveProc.requestInput = Model.locationRequest(suggestion)
     locationSaveProc.stdinEnabled = true
     locationSaveProc.running = true
   }
@@ -381,12 +378,20 @@ Panel {
 
   Process {
     id: locationSaveProc
+    command: root.locationSaveCommand
     property string requestInput: ""
     onStarted: {
       write(requestInput)
       stdinEnabled = false
     }
     onExited: function (exitCode) {
+      finish(exitCode)
+    }
+    onRunningChanged: if (!running)
+      finish(-1)
+    function finish(exitCode) {
+      if (!root.savingLocation)
+        return
       root.savingLocation = false
       if (FoamyNative.unavailable(exitCode)) {
         root.settingsError = FoamyNative.UNAVAILABLE_TEXT
@@ -396,6 +401,7 @@ Panel {
         root.settingsError = "Could not save the location"
         return
       }
+      WeatherService.migrationError = ""
       WeatherService.reloadLocations()
       root.clearSearch()
     }

@@ -56,6 +56,7 @@ QtObject {
   // Translation key plus its %n values (scripts send English keys).
   property string errorMessage: ""
   property var errorValues: []
+  property string migrationError: ""
   property bool loading: false
   property int retries: 0
   property int weatherGeneration: 0
@@ -139,7 +140,7 @@ QtObject {
   Component.onCompleted: if (active)
     loadLocations()
 
-  // The helper (the only writer) first moves a searched place older versions
+  // The helper (the only writer) first copies a searched place older versions
   // kept in config; the files are read again once it has.
   function loadLocations() {
     reloadLocations()
@@ -204,6 +205,11 @@ QtObject {
     return true
   }
 
+  property var forecastCommand: function (force) {
+    var command = FoamyNative.command(pluginDir, Model.HELPER, force ? ["fetch", "--force"] : ["fetch"])
+    return requestUserAgent ? ["env", "MET_WEATHER_USER_AGENT=" + requestUserAgent].concat(command) : command
+  }
+
   function refresh(force) {
     if (!networkReady || helperUnavailable) {
       loading = false
@@ -222,11 +228,10 @@ QtObject {
     weatherProc.generation = weatherGeneration
     weatherProc.query = coordinateQuery
     weatherProc.locationName = configuredLocation
-    weatherProc.command = FoamyNative.command(pluginDir, Model.HELPER, force ? ["fetch", "--force"] : ["fetch"])
+    weatherProc.command = forecastCommand(force)
     // Process arguments are visible to other users through procfs; use the private pipe.
     weatherProc.requestInput = String(configuredLocationState.latitude) + "\n" + String(configuredLocationState.longitude) + "\n"
-    if (requestUserAgent)
-      weatherProc.command = ["env", "MET_WEATHER_USER_AGENT=" + requestUserAgent].concat(weatherProc.command)
+    forecastProcess.inFlight = true
     weatherProc.stdinEnabled = true
     weatherProc.running = true
   }
@@ -376,6 +381,8 @@ QtObject {
   // stop at the first failure), so a fetch ends within about 35 s and
   // `loading` always settles in finishWeather.
   property Process weatherProc: Process {
+    id: forecastProcess
+    property bool inFlight: false
     property string requestInput: ""
     property int generation: 0
     property string query: ""
@@ -385,8 +392,21 @@ QtObject {
       stdinEnabled = false
     }
     onExited: function (exitCode) {
+      finish(exitCode)
+    }
+    onRunningChanged: if (!running)
+      finish(-1)
+    function finish(exitCode) {
+      if (!inFlight)
+        return
+      inFlight = false
       if (root.helperExited(exitCode))
         return
+      if (exitCode === -1 && generation === root.weatherGeneration) {
+        root.setError("Could not read weather data")
+        root.scheduleRetry()
+      } else
+        root.finishWeather(weatherOutput.text, generation, query, locationName)
       if (root.weatherRestart) {
         root.weatherRestart = false
         Qt.callLater(function () {
@@ -395,15 +415,15 @@ QtObject {
       }
     }
     stdout: StdioCollector {
+      id: weatherOutput
       waitForEnd: true
-      onStreamFinished: root.finishWeather(text, root.weatherProc.generation, root.weatherProc.query, root.weatherProc.locationName)
     }
   }
 
   property Process locationMigrateProc: Process {
     command: FoamyNative.command(root.pluginDir, Model.HELPER, ["location", "--migrate"])
     onExited: function (exitCode) {
-      root.helperExited(exitCode)
+      root.migrationError = !root.helperExited(exitCode) && exitCode !== 0 ? "Could not migrate the saved location" : ""
       root.reloadLocations()
     }
   }
