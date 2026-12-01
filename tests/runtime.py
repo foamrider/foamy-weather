@@ -303,8 +303,10 @@ ShellRoot {
     Weather.WeatherService.setError("Showing last known weather")
     var note = shell.findText(body, "Showing last known weather")
     shell.check(note !== null, "a stale report shows its note")
+    Weather.WeatherService.migrationError = "Could not migrate the saved location"
     Weather.WeatherService.setError("Unknown option: %1", ["--x"])
     shell.check(note !== null && note.text === "Unknown option: --x", "an error note carries its values: " + (note && note.text))
+    Weather.WeatherService.migrationError = ""
     // Its alert icon reads at 4.5:1 on the note's red tint as drawn. main()
     // runs in a dark theme with a dim red, where the raw red reads 2.48:1 there.
     var noteBox = shell.find(body, "weatherNote")

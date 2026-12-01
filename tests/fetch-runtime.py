@@ -118,6 +118,7 @@ ShellRoot {
   FileView { id: arrived; path: ARRIVED; blockLoading: true; printErrors: false }
   // One line per forecast request for place D.
   FileView { id: failedRequests; path: FAILED; blockLoading: true; printErrors: false }
+  FileView { id: fallbackPlace; path: Weather.WeatherService.locationFile.path; blockWrites: true; printErrors: false }
   // The searched place on disk, which the helper writes after a search.
   FileView { id: savedPlace; path: Weather.WeatherService.localLocationFile.path; blockWrites: true; printErrors: false }
   function failedCount() { failedRequests.reload(); return failedRequests.text().split("\n").length - 1 }
@@ -144,9 +145,8 @@ ShellRoot {
     // The agent is stored with spaces; MET and Nominatim get it trimmed (main() below).
     widget = component.createObject(holder, { bar: bar, moduleName: "foamy.weather",
       settings: { id: "foamy.weather", requestUserAgent: "  " + AGENT + "  " } })
-    // Place A is seeded in state (main() below) and read at start.
-    wait.waitFor(function() { return s.coordinateQuery === query(places.A) && !s.locationMigrateProc.running }, 20000,
-      offline, "the seeded place is read")
+    wait.waitFor(function() { return s.coordinateQuery === query(places.A) && s.migrationError !== "" }, 20000,
+      offline, "weather.json supplies place A after the legacy location fails to migrate")
   }
 
   function offline(ok) {
@@ -178,6 +178,18 @@ ShellRoot {
     if (!ok) return finish()
     check(s.report.locationName === "Place A" && s.errorMessage === "", "online: the place's forecast is shown: "
       + JSON.stringify([s.report.locationName, s.errorMessage]))
+    check(widget.panel.errorText === "", "a valid forecast from weather.json clears the banner: " + widget.panel.errorText)
+    // Without Omarchy's fallback coordinates the failed migration needs attention.
+    fallbackPlace.setText("{}")
+    s.reloadLocations()
+    wait.waitFor(function() { return s.errorMessage === "Choose a location to load weather" }, 15000, manualRecovery,
+      "manual mode has no selected coordinates")
+  }
+
+  function manualRecovery(ok) {
+    if (!ok) return finish()
+    check(widget.panel.errorText === "Could not migrate the saved location",
+      "manual mode explains why the saved place needs recovery: " + widget.panel.errorText)
     shell.errors = []
     s.localLocationState = { name: "Place B", latitude: places.B[1], longitude: places.B[2] }
     wait.waitFor(function() { arrived.reload(); return arrived.text() !== "" }, 30000, slowRunning,
@@ -264,6 +276,7 @@ ShellRoot {
   function automatic(ok) {
     if (!ok) return finish()
     widget.panel.savePreference("automaticLocation", true)
+    check(widget.panel.errorText !== "Could not migrate the saved location", "automatic lookup hides the manual recovery note")
     wait.waitFor(function() {
       return s.configuredLocation === "Example Town" && s.configuredLocationState.source === "geoclue" && s.reportCurrent && !s.loading
     }, 30000, automaticReport, "the automatic place's forecast arrives")
@@ -276,6 +289,7 @@ ShellRoot {
     widget.panel.openFromHotkey()
     wait.waitFor(function() { return widget.panel.popup.bodyItem !== null }, 10000, function(ok) {
       if (!ok) return finish()
+      check(widget.panel.errorText === "", "automatic weather has no manual migration banner: " + widget.panel.errorText)
       check(findText(widget.panel.popup.bodyItem, "MET Norway · OpenStreetMap") !== null,
         "the popup's footer credits OpenStreetMap for the place name")
       widget.panel.close()
@@ -402,7 +416,9 @@ def main():
             geoclue.chmod(0o755)
             connectivity = run.base / "connectivity"
             fake_nm.set_connectivity(connectivity, fake_nm.NONE)
-            state = run.base / "home/.local/state/omarchy/settings/foamy-weather-location.json"
+            # A directory at the old file path makes the real migration fail to read it.
+            (run.base / "home/.config/omarchy/weather-location.local.json").mkdir(parents=True)
+            state = run.base / "home/.local/state/omarchy/settings/weather.json"
             state.parent.mkdir(parents=True, exist_ok=True)
             name, latitude, longitude = PLACES["A"]
             state.write_text(json.dumps({"name": name, "latitude": latitude, "longitude": longitude}) + "\n")

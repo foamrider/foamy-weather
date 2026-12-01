@@ -78,7 +78,12 @@ Panel {
   // The place the shown report belongs to: while a new location loads, the
   // previous report stays up under its own name.
   readonly property string reportLocation: report && !reportCurrent ? String(report.locationName || "") : configuredLocation
-  readonly property string errorMessage: WeatherService.migrationError || WeatherService.errorMessage
+  readonly property string errorMessage: {
+    var error = WeatherService.errorMessage
+    if (!automaticLocation && !WeatherService.hasCoordinates && (!error || error === "Choose a location to load weather"))
+      return WeatherService.migrationError || error
+    return error
+  }
   readonly property string errorText: errorMessage ? FoamyI18n.t(errorMessage, WeatherService.errorValues) : ""
   readonly property bool errorIsStale: errorMessage === "Showing last known weather"
   readonly property string statusText: report && !reportCurrent && loading ? (configuredLocation ? FoamyI18n.t("Loading weather for %1…", [configuredLocation]) : FoamyI18n.t("Loading weather for the new location…")) : ""
