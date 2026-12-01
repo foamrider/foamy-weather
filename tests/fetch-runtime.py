@@ -308,6 +308,9 @@ ShellRoot {
       check(widget.panel.errorText === "", "automatic weather has no manual migration banner: " + widget.panel.errorText)
       check(findText(widget.panel.popup.bodyItem, "MET Norway · OpenStreetMap") !== null,
         "the popup's footer credits OpenStreetMap for the place name")
+      s.finishWeather(JSON.stringify({error: "Weather data is unavailable"}), s.weatherGeneration, s.coordinateQuery, s.configuredLocation)
+      s.finishLocation(JSON.stringify(s.dynamicLocationState), s.locationGeneration)
+      check(widget.panel.errorText === "Weather data is unavailable", "same-place GeoClue success preserves a forecast failure")
       widget.panel.close()
       widget.panel.savePreference("automaticLocation", false)
       wait.waitFor(function() { return s.coordinateQuery === query(places.C) && s.reportCurrent && !s.loading }, 30000,

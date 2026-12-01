@@ -319,7 +319,7 @@ QtObject {
     locationRetryTimer.stop()
     dynamicLocationError = ""
     dynamicLocationErrorValues = []
-    if (automaticLocation && !loading && errorMessage !== "Showing last known weather")
+    if (locationErrorShown)
       setError("")
   }
 
