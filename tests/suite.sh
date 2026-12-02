@@ -23,8 +23,6 @@ run() {
   "$@" || status=1
 }
 skip() { echo "SKIP $*"; }
-# test_clipboard's QML part and test_location_privacy's QML test start a Quickshell.
-((ci)) && export FOAMY_TESTS_NO_QUICKSHELL=1
 
 # The helper tests, on this machine's helper and then the other one.
 helper_tests() {
@@ -36,7 +34,6 @@ for test in tests/*.test.js tests/i18n.test.cjs; do
   [[ $test == tests/weather-fetch.test.js ]] || run node "$test"
 done
 helper_tests
-run python3 -m unittest tests.test_clipboard
 other=x86_64
 [[ $(uname -m) == x86_64 ]] && other=aarch64
 # A usage error exits 2 when the binary runs (qemu binfmt for the other arch).
@@ -54,11 +51,12 @@ else
   skip "the $other helper: this machine can't run it (qemu binfmt)"
 fi
 if ((ci || fast)); then
-  skip "runtime.py, search-runtime.py, fetch-runtime.py, sky-gpu.py and the kit's i18n_runtime.py: offscreen Quickshell"
+  skip "runtime.py, keys-runtime.py, search-runtime.py, fetch-runtime.py, sky-gpu.py and the kit's i18n_runtime.py: offscreen Quickshell"
 else
   # The same default as the runtime tests'.
   export FOAMY_KIT="${FOAMY_KIT:-$HOME/GitHub/Personal/foamy-kit}"
   run python3 tests/runtime.py
+  run python3 tests/keys-runtime.py
   run python3 tests/search-runtime.py
   run python3 tests/fetch-runtime.py
   run python3 tests/sky-gpu.py

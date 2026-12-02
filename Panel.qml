@@ -6,6 +6,7 @@ import qs.Ui
 import "kit"
 import "kit/FoamyNative.js" as FoamyNative
 import "kit/FoamyPrefs.js" as Prefs
+import "kit/FoamyText.js" as FoamyText
 import "Model.js" as Model
 import "Preferences.js" as Preferences
 
@@ -77,7 +78,12 @@ Panel {
   // The place the shown report belongs to: while a new location loads, the
   // previous report stays up under its own name.
   readonly property string reportLocation: report && !reportCurrent ? String(report.locationName || "") : configuredLocation
-  readonly property string errorMessage: WeatherService.errorMessage
+  readonly property string errorMessage: {
+    var error = WeatherService.errorMessage
+    if (!automaticLocation && !WeatherService.hasCoordinates && (!error || error === "Choose a location to load weather"))
+      return WeatherService.migrationError || error
+    return error
+  }
   readonly property string errorText: errorMessage ? FoamyI18n.t(errorMessage, WeatherService.errorValues) : ""
   readonly property bool errorIsStale: errorMessage === "Showing last known weather"
   readonly property string statusText: report && !reportCurrent && loading ? (configuredLocation ? FoamyI18n.t("Loading weather for %1…", [configuredLocation]) : FoamyI18n.t("Loading weather for the new location…")) : ""
@@ -100,12 +106,14 @@ Panel {
   readonly property bool saving: prefs.busy
   readonly property string saveError: prefs.error
   readonly property bool canRetry: prefs.canRetry
+  property var locationSaveCommand: FoamyNative.command(pluginDir, Model.HELPER, ["location", "--set"])
   property bool savingLocation: false
   property string settingsError: ""
   property var locationSuggestions: []
   property int suggestionIndex: 0
   property string searchText: ""
   property bool searchCompleted: false
+  // A query waiting for the stopped search's helper to exit; "" when none.
   property string geocodePendingQuery: ""
   property string geocodeActiveQuery: ""
   // Bumped whenever the search text changes or is cleared. A search started
@@ -193,12 +201,15 @@ Panel {
     }
     var wind = Preferences.wind(current.windSpeed, units, FoamyI18n.t, FoamyI18n.number)
     var windDirection = windLabel(current.windDirection)
-    var body = currentDescription + " · " + currentTemperature + "\n" + FoamyI18n.t("Wind") + " " + wind + (windDirection ? " " + windDirection : "") + " · " + FoamyI18n.t("Humidity") + " " + (current.humidity === null ? "—" : FoamyI18n.number(current.humidity) + "%")
+    var rawBody = Model.singleLine(currentDescription + " · " + currentTemperature) + "\n" + Model.singleLine(FoamyI18n.t("Wind") + " " + wind + (windDirection ? " " + windDirection : "") + " · " + FoamyI18n.t("Humidity") + " " + (current.humidity === null ? "—" : FoamyI18n.number(current.humidity) + "%"))
     // A failed reverse lookup can leave a coordinate pair as the location label.
-    var headlineLocation = reportLocation
+    var headlineLocation = Model.singleLine(reportLocation)
     if (!headlineLocation || /^-?[0-9.]+,\s*-?[0-9.]+$/.test(headlineLocation))
       headlineLocation = FoamyI18n.t("selected location")
-    Quickshell.execDetached(["omarchy-notification-send", "-g", conditionIcon, FoamyI18n.t("Weather in %1", [headlineLocation]), body])
+    headlineLocation = FoamyText.cap(headlineLocation, 1, Model.REPLY_LIMITS.location)
+    var headline = Model.notificationArg(FoamyText.cap(Model.singleLine(FoamyI18n.t("Weather in %1", [headlineLocation])), 1, 120))
+    var body = Model.notificationArg(FoamyText.cap(rawBody, 2, 120))
+    Quickshell.execDetached(["omarchy-notification-send", "-g", conditionIcon, headline, body])
   }
 
   function savePreference(key, value) {
@@ -241,6 +252,7 @@ Panel {
     geocodeGeneration++
     geocodeDebounce.stop()
     geocodeProc.running = false
+    geocodePendingQuery = ""
     locationSuggestions = []
     searchCompleted = false
     settingsError = ""
@@ -265,13 +277,9 @@ Panel {
   function pickSuggestion(suggestion) {
     if (!suggestion || savingLocation || automaticLocation)
       return
+    settingsError = ""
     savingLocation = true
-    locationSaveProc.command = FoamyNative.command(pluginDir, Model.HELPER, ["location", "--set"])
-    locationSaveProc.requestInput = JSON.stringify({
-      name: suggestion.name,
-      latitude: suggestion.latitude,
-      longitude: suggestion.longitude
-    }) + "\n"
+    locationSaveProc.requestInput = Model.locationRequest(suggestion)
     locationSaveProc.stdinEnabled = true
     locationSaveProc.running = true
   }
@@ -300,6 +308,7 @@ Panel {
     if (!editingLocation || automaticLocation || geocodePendingQuery.length < 2)
       return
     geocodeActiveQuery = geocodePendingQuery
+    geocodePendingQuery = ""
     geocodeProc.generation = geocodeGeneration
     // The typed place goes to the helper on stdin, not in its (procfs-visible) argv.
     geocodeProc.requestInput = JSON.stringify({
@@ -335,6 +344,11 @@ Panel {
       stdinEnabled = false
     }
     onExited: function (exitCode) {
+      // A stopped search can still be exiting when the next one is due;
+      // requestGeocode then only queued it. Start it after this handler,
+      // as the forecast restarts its process.
+      if (root.geocodePendingQuery !== "")
+        Qt.callLater(root.startGeocode)
       if (!geocodeProc.wanted)
         return
       // No helper for this CPU: say so; searches only run on typing, never retried.
@@ -369,12 +383,20 @@ Panel {
 
   Process {
     id: locationSaveProc
+    command: root.locationSaveCommand
     property string requestInput: ""
     onStarted: {
       write(requestInput)
       stdinEnabled = false
     }
     onExited: function (exitCode) {
+      finish(exitCode)
+    }
+    onRunningChanged: if (!running)
+      finish(-1)
+    function finish(exitCode) {
+      if (!root.savingLocation)
+        return
       root.savingLocation = false
       if (FoamyNative.unavailable(exitCode)) {
         root.settingsError = FoamyNative.UNAVAILABLE_TEXT
@@ -384,6 +406,7 @@ Panel {
         root.settingsError = "Could not save the location"
         return
       }
+      WeatherService.migrationError = ""
       WeatherService.reloadLocations()
       root.clearSearch()
     }
@@ -436,6 +459,7 @@ Panel {
     body: Component {
       WeatherView {
         controller: root
+        queue: prefs
       }
     }
   }

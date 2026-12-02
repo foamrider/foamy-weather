@@ -24,7 +24,7 @@ struct Paths {
 
 fn paths() -> Paths {
     // The searched place is state, next to Omarchy's own weather.json.
-    // Older versions kept it in config; --migrate moves it.
+    // Older versions kept it in config; --migrate copies it.
     let state_root = util::xdg("STATE", ".local/state").join("omarchy/settings");
     Paths {
         location: state_root.join("foamy-weather-location.json"),
@@ -52,12 +52,17 @@ fn read_location(data: &[u8]) -> Option<String> {
     ))
 }
 
-fn read_location_file(path: &Path) -> Option<String> {
-    util::read_regular(path, MAX_LOCATION).and_then(|c| read_location(&c.data))
-}
-
-fn is_file(path: &Path) -> bool {
-    path.metadata().is_ok_and(|m| m.is_file())
+fn read_location_file(path: &Path) -> io::Result<Option<String>> {
+    match foamy_helper::fs::read_file_limited(path, MAX_LOCATION) {
+        Ok(data) => Ok(read_location(&data)),
+        Err(error)
+            if error.kind() == io::ErrorKind::NotFound
+                || foamy_helper::io::is_over_limit(&error) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// Links an owner-only copy into place; fails if `path` exists (the
@@ -98,46 +103,40 @@ fn write_no_clobber(dir: &Path, path: &Path, data: &[u8]) -> io::Result<()> {
         Ok(())
     })();
     let _ = rfs::unlinkat(&dirfd, temp.as_str(), AtFlags::empty());
-    let _ = rfs::fsync(&dirfd);
-    result
+    result?;
+    rfs::fsync(&dirfd)?;
+    Ok(())
 }
 
 fn migrate(paths: &Paths) -> ExitCode {
-    if !is_file(&paths.legacy) {
+    // Copy without unlinking: the legacy path can be edited or replaced at
+    // any time, even between a final comparison and unlink.
+    if util::exists(&paths.location) {
         return ExitCode::SUCCESS;
     }
-    // A valid state file wins. The legacy file goes only when it holds the
-    // same place (it was migrated already): a different one, say rewritten by
-    // an older version after a downgrade, is the user's and stays, and so do
-    // an invalid legacy file and anything next to an invalid state file.
-    if util::exists(&paths.location) {
-        if let Some(state) = read_location_file(&paths.location)
-            && read_location_file(&paths.legacy).as_deref() == Some(state.as_str())
-            && util::remove(&paths.legacy).is_err()
-        {
+    let location = match read_location_file(&paths.legacy) {
+        Ok(Some(location)) => location,
+        Ok(None) => return ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("Could not read the legacy location: {}", error.kind());
             return ExitCode::FAILURE;
         }
-        return ExitCode::SUCCESS;
-    }
-    let Some(location) = read_location_file(&paths.legacy) else {
-        return ExitCode::SUCCESS;
     };
-    if std::fs::create_dir_all(&paths.state_root).is_err() {
-        return ExitCode::FAILURE;
-    }
-    let line = format!("{location}\n");
-    // Lost a race with --set: its pick wins; the next run removes the legacy
-    // file only if it holds the same place.
-    if write_no_clobber(&paths.state_root, &paths.location, line.as_bytes()).is_err() {
+    let written = std::fs::create_dir_all(&paths.state_root).and_then(|()| {
+        write_no_clobber(
+            &paths.state_root,
+            &paths.location,
+            format!("{location}\n").as_bytes(),
+        )
+    });
+    // A concurrent writer may have installed its own valid location first.
+    if (written.is_ok() || written.is_err_and(|error| error.kind() == io::ErrorKind::AlreadyExists))
+        && matches!(read_location_file(&paths.location), Ok(Some(_)))
+    {
         return ExitCode::SUCCESS;
     }
-    if read_location_file(&paths.location).as_deref() != Some(location.as_str()) {
-        return ExitCode::FAILURE;
-    }
-    match util::remove(&paths.legacy) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(_) => ExitCode::FAILURE,
-    }
+    eprintln!("Could not migrate the saved location");
+    ExitCode::FAILURE
 }
 
 fn set(paths: &Paths) -> ExitCode {
@@ -176,6 +175,60 @@ pub fn main(args: &[OsString]) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn migration_reports_a_legacy_read_failure() {
+        let root =
+            std::env::temp_dir().join(format!("foamy-weather-read-error-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let config = root.join("config");
+        std::fs::write(&config, b"user data").unwrap();
+        // A regular file in the parent path makes open fail even when run as root.
+        let paths = Paths {
+            legacy: config.join("legacy.json"),
+            location: root.join("location.json"),
+            state_root: root.clone(),
+        };
+        let result = migrate(&paths);
+        let preserved = std::fs::read(config).unwrap();
+        let created = paths.location.exists();
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(result, ExitCode::FAILURE);
+        assert_eq!(preserved, b"user data");
+        assert!(!created);
+    }
+
+    #[test]
+    fn migration_reports_a_failed_write_and_preserves_the_legacy_file() {
+        let root =
+            std::env::temp_dir().join(format!("foamy-weather-migration-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let paths = Paths {
+            state_root: root.clone(),
+            location: root.join("location.json"),
+            legacy: root.join("legacy.json"),
+        };
+        let original = br#"{"name":"Town","latitude":1,"longitude":2,"note":"my edit"}"#;
+        std::fs::write(&paths.legacy, original).unwrap();
+        // Occupy every temporary name, independently of the user's privileges.
+        for attempt in 0..64 {
+            std::fs::write(
+                root.join(format!(
+                    ".foamy-weather-location.{}-{attempt}",
+                    std::process::id()
+                )),
+                b"",
+            )
+            .unwrap();
+        }
+        let result = migrate(&paths);
+        let preserved = std::fs::read(&paths.legacy).unwrap();
+        let created = paths.location.exists();
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(result, ExitCode::FAILURE);
+        assert!(!created);
+        assert_eq!(preserved, original);
+    }
 
     #[test]
     fn locations_are_validated_and_normalised() {

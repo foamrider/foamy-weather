@@ -18,8 +18,9 @@
 //!   weather","values":[]}` before any request.
 //! - **stdout**: one JSON line, always, exit 0: `{"forecast":<MET's
 //!   document, whitespace removed>,"sun":[{"date":"YYYY-MM-DD","sunrise":"…",
-//!   "sunset":"…"}×3],"fetchedAt":"<cache mtime, local ISO 8601 with
-//!   ±HH:MM>","stale":<bool>}`, or `{"error":<English key>,"values":[…]}`
+//!   "sunset":"…"}×3],"fetchedAt":"<cache mtime (the time of this run's
+//!   download when the cache cannot be written or renewed), local ISO 8601
+//!   with ±HH:MM>","stale":<bool>}`, or `{"error":<English key>,"values":[…]}`
 //!   (`Weather data is unavailable`; on a CPU without the instructions
 //!   Graviola needs and no usable cache, `foamy_helper::tls::UNSUPPORTED`).
 //!   Sunrise/sunset that could not be loaded are `""`.
@@ -41,15 +42,15 @@
 //!   and none at all when the forecast refresh failed (`"stale":true`); the
 //!   first that fails (an error or an invalid reply) ends them for this run.
 //! - **Freshness**: a valid cache (0 < size ≤ limit, one JSON document of
-//!   the right shape) is used without a request when: `--force` and younger
-//!   than `MET_WEATHER_FORCE_MIN_AGE` s (default 60); else, when the meta has
-//!   an Expires, before it; else younger than `MET_WEATHER_CACHE_MAX_AGE` s
-//!   (default 1800). Expires is honoured only in the future and capped at six
-//!   hours. A refresh of a valid cache sends `If-Modified-Since` with the
-//!   stored Last-Modified; 304 renews the cache's mtime and keeps the stored
-//!   Last-Modified when the reply has none. A failed refresh with a valid
-//!   cache reports it with `"stale":true`. A sun cache is valid for its date
-//!   forever.
+//!   the right shape, mtime not in the future) is used without a request
+//!   when: `--force` and younger than `MET_WEATHER_FORCE_MIN_AGE` s (default
+//!   60); else, when the meta has an Expires, before it; else younger than
+//!   `MET_WEATHER_CACHE_MAX_AGE` s (default 1800). Expires is honoured only
+//!   in the future and capped at six hours. A refresh of a valid cache sends
+//!   `If-Modified-Since` with the stored Last-Modified; 304 renews the
+//!   cache's mtime and keeps the stored Last-Modified when the reply has
+//!   none. A failed refresh with a valid cache reports it with
+//!   `"stale":true`. A sun cache is valid for its date forever.
 //! - **Limits**: decoded bodies of 2 MiB (forecast) and 64 KiB (sun); one
 //!   byte more is a failure. Forecast: 3 s to connect (DNS, TCP, proxy, TLS),
 //!   10 s in all; sun: 3 s / 8 s.
@@ -68,13 +69,10 @@
 //!
 //! - `--set`: the location from stdin replaces the file atomically. Invalid:
 //!   `Invalid location` on stderr, exit 2.
-//! - `--migrate`: no legacy file: exit 0. A valid state file wins; the
-//!   legacy file is removed only when it holds the same location (compared
-//!   after validation, so key order and extra keys don't matter), else it is
-//!   left alone, as it is when either file is invalid (exit 0). Else the legacy location is linked into place
-//!   without replacing a file that appeared meanwhile (a concurrent `--set`
-//!   wins; exit 0), read back (exit 1 if it differs), and the legacy file is
-//!   removed.
+//! - `--migrate`: copy a valid legacy location into an absent state file,
+//!   leaving the original intact. An existing state file wins. A concurrent
+//!   writer wins if its location is valid. A missing or malformed legacy location is
+//!   skipped. A failed read, write or verification exits 1 with an error on stderr.
 //! - Anything else: usage on stderr, exit 2.
 //!
 //! ## `resolve-location [--force]` (was weather-resolve-location.sh)
@@ -89,8 +87,9 @@
 //!   `$WEATHER_LOCATION_RUNTIME_DIR`, else
 //!   `$XDG_RUNTIME_DIR/omarchy-weather-$UID`; created 0700, refused when it is
 //!   a symlink or not this user's, then `chmod 700`. `current-location.json`
-//!   (0600) is reused for `WEATHER_LOCATION_CACHE_MAX_AGE` s (default 900)
-//!   unless `--force`, which deletes it first.
+//!   (0600) is reused for `WEATHER_LOCATION_CACHE_MAX_AGE` s (default 900),
+//!   not when its mtime is in the future, and not with `--force`, which
+//!   deletes it first.
 //! - **GeoClue**: `$WEATHER_GEOCLUE_COMMAND` (default
 //!   `/usr/lib/geoclue-2.0/demos/where-am-i`), no arguments, if executable,
 //!   for at most 5 s (then its process group is killed) and 64 KiB of output;
@@ -99,7 +98,8 @@
 //! - **Place name**: `${XDG_CACHE_HOME:-$HOME/.cache}/omarchy-weather/
 //!   location-<sha256 of "lat_lon">.json` (`{"name":…}`, 0600, legacy
 //!   `location-<lat>_<lon>.json` copied with its time) for
-//!   `WEATHER_LOCATION_LABEL_CACHE_MAX_AGE` s (default 604800), else
+//!   `WEATHER_LOCATION_LABEL_CACHE_MAX_AGE` s (default 604800) while its
+//!   mtime is not in the future, else
 //!   Nominatim `/reverse?format=jsonv2&lat=&lon=&zoom=10&addressdetails=1`
 //!   (3 s / 8 s, 256 KiB): the first of address city, town, village,
 //!   municipality, county, else `"<lat>, <lon>"`; cached either way.

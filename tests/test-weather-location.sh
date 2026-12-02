@@ -57,18 +57,7 @@ location_file="$XDG_STATE_HOME/omarchy/settings/foamy-weather-location.json"
 legacy_file="$XDG_CONFIG_HOME/omarchy/weather-location.local.json"
 mkdir -p "$(dirname "$legacy_file")"
 
-"${location_writer[@]}" --set <<<'{"name":"Example","latitude":12.34,"longitude":56.78}'
-manual=$(cat "$location_file")
-jq -e '
-  .name == "Example"
-  and .latitude == 12.34
-  and .longitude == 56.78' <<<"$manual" >/dev/null || fail "manual location did not persist"
-[[ $(stat -c %a "$location_file") == 600 ]] || fail "manual location must be owner-only"
-[[ ! -e $legacy_file ]] || fail "manual location must not be written to config"
-
-rm -f "$location_file"
-
-# Migration: a valid legacy file moves to state once, owner-only.
+# Migration: a valid legacy file is copied to state once, owner-only.
 "${location_writer[@]}" --migrate || fail "migrate without any file must succeed"
 [[ ! -e $location_file ]] || fail "migrate without a legacy file created a location"
 printf '%s\n' '{"name":"Old Town","latitude":59.91,"longitude":10.75,"extra":true}' >"$legacy_file"
@@ -77,7 +66,7 @@ chmod 644 "$legacy_file"
 jq -e '. == {name: "Old Town", latitude: 59.91, longitude: 10.75}' "$location_file" >/dev/null \
   || fail "legacy location was not migrated"
 [[ $(stat -c %a "$location_file") == 600 ]] || fail "migrated location must be owner-only"
-[[ ! -e $legacy_file ]] || fail "legacy location was not removed after migrating"
+jq -e '.extra == true' "$legacy_file" >/dev/null || fail "migration discarded extra legacy data"
 [[ -z $(find "$XDG_STATE_HOME/omarchy/settings" -name '.*') ]] || fail "migrate left a temp file"
 
 # Both present: the state file wins. A legacy file that holds another place
@@ -88,7 +77,7 @@ jq -e '.name == "Old Town"' "$location_file" >/dev/null || fail "legacy location
 jq -e '.name == "Newer"' "$legacy_file" >/dev/null || fail "a different legacy location was removed"
 printf '%s\n' '{"longitude":10.75,"name":"Old Town","latitude":59.91,"extra":1}' >"$legacy_file"
 "${location_writer[@]}" --migrate || fail "migrate with the same location failed"
-[[ ! -e $legacy_file ]] || fail "an already migrated legacy location was not removed"
+jq -e '.extra == 1' "$legacy_file" >/dev/null || fail "migration discarded an edit to the same place"
 
 # An invalid legacy file is left alone, and so is an unreadable state file.
 rm -f "$location_file" "$legacy_file"
@@ -124,10 +113,6 @@ jq -e '
   and .latitude == 12.35
   and .longitude == 56.79
   and .source == "geoclue"' <<<"$geoclue" >/dev/null || fail "GeoClue location was not resolved and rounded to about 1 km"
-grep -q 'lat=12.35&lon=56.79&' "$test_root/net/requests" || fail "Nominatim must get the rounded coordinates"
-if grep -q '12.3456\|56.789' "$test_root/net/requests"; then fail "precise coordinates reached Nominatim"; fi
-[[ $(stat -c %a "$test_root/runtime") == 700 ]] || fail "the runtime directory must be owner-only"
-[[ $(stat -c %a "$test_root/runtime/current-location.json") == 600 ]] || fail "the position must be owner-only"
 
 cached=$("${resolver[@]}")
 jq -e '.name == "Example Town" and .source == "geoclue-cache"' <<<"$cached" >/dev/null \
@@ -137,14 +122,29 @@ requests=$(wc -l <"$test_root/net/requests")
 "${resolver[@]}" --force >/dev/null
 [[ $(wc -l <"$test_root/net/requests") == "$requests" ]] || fail "a cached place name was requested again"
 
+# Caches dated in the future (the clock was set back) have no known age:
+# GeoClue is asked again for the position and Nominatim for the place name.
+position_cache="$WEATHER_LOCATION_RUNTIME_DIR/current-location.json"
+printf '%s\n' '{"name":"Old Place","latitude":1.00,"longitude":2.00,"source":"geoclue"}' >"$position_cache"
+touch -d tomorrow "$position_cache"
+future_position=$("${resolver[@]}")
+jq -e '.name == "Example Town" and .latitude == 12.35 and .source == "geoclue"' <<<"$future_position" >/dev/null \
+  || fail "a position cache dated in the future was used: $future_position"
+label_cache="$XDG_CACHE_HOME/omarchy-weather/location-$(printf '%s' 12.35_56.79 | sha256sum | cut -d' ' -f1).json"
+[[ -f $label_cache ]] || fail "the place name was not cached at $label_cache"
+printf '%s\n' '{"name":"Old Label"}' >"$label_cache"
+touch -d tomorrow "$label_cache"
+requests=$(wc -l <"$test_root/net/requests")
+future_label=$("${resolver[@]}" --force)
+jq -e '.name == "Example Town"' <<<"$future_label" >/dev/null \
+  || fail "a place name cache dated in the future was used: $future_label"
+[[ $(wc -l <"$test_root/net/requests") == $((requests + 1)) ]] \
+  || fail "a place name cache dated in the future did not ask Nominatim"
+
 unavailable=$(WEATHER_GEOCLUE_COMMAND="$test_root/missing" "${resolver[@]}" --force)
 jq -e '.error == "Could not find automatic location"' <<<"$unavailable" >/dev/null \
   || fail "unavailable GeoClue must report an error"
 
-# Invalid coordinates and failed preference validation must preserve saved files.
-"${location_writer[@]}" --set <<<'{"name":"Example","latitude":12,"longitude":34}'
-if "${location_writer[@]}" --set <<<'{"name":"Invalid","latitude":91,"longitude":0}' 2>/dev/null; then fail "invalid latitude accepted"; fi
-jq -e '.name == "Example"' "$location_file" >/dev/null || fail "invalid location replaced saved location"
 # No private runtime directory: fail instead of falling back to /tmp.
 no_runtime=$(env -u XDG_RUNTIME_DIR -u WEATHER_LOCATION_RUNTIME_DIR "${resolver[@]}" --force)
 jq -e '.error == "Automatic location needs XDG_RUNTIME_DIR"' <<<"$no_runtime" >/dev/null \

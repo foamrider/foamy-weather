@@ -61,6 +61,30 @@ function inRange(value, bound) {
   return typeof value === "number" && isFinite(value) && value >= -bound && value <= bound
 }
 
+function locationRequest(place) {
+  return JSON.stringify({ name: place.name, latitude: place.latitude, longitude: place.longitude }) + "\n"
+}
+
+// Quickshell writes UTF-8 to stdin. Count bytes after JSON escaping,
+// including the newline, against location --set's 64 KiB read limit.
+function fitsLocationRequest(place) {
+  var limit = 65536
+  if (place.name.length >= limit) return false
+  var name = place.name
+  var bytes = locationRequest(place).length
+  for (var i = 0; i < name.length && bytes <= limit; i++) {
+    var code = name.charCodeAt(i)
+    if (code >= 0xd800 && code <= 0xdbff) {
+      var low = name.charCodeAt(++i)
+      if (!(low >= 0xdc00 && low <= 0xdfff)) return false
+      bytes += 2
+    } else if (code >= 0xdc00 && code <= 0xdfff) return false
+    else if (code >= 0x800) bytes += 2
+    else if (code >= 0x80) bytes++
+  }
+  return bytes <= limit
+}
+
 function parseGeocodingResults(raw) {
   try {
     var data = JSON.parse(String(raw || "{}"))
@@ -70,13 +94,13 @@ function parseGeocodingResults(raw) {
     for (var i = 0; i < results.length && out.length < SEARCH_RESULTS; i++) {
       var result = results[i]
       if (!result || typeof result !== "object" || typeof result.name !== "string" || !result.name
-        || !inRange(result.latitude, 90) || !inRange(result.longitude, 180)) continue
+        || !inRange(result.latitude, 90) || !inRange(result.longitude, 180) || !fitsLocationRequest(result)) continue
       var region = [result.admin1, result.country].filter(function(part) {
         return typeof part === "string" && part !== ""
       }).join(", ")
       out.push({
         name: result.name,
-        description: region,
+        description: plainText(region, 256),
         latitude: result.latitude,
         longitude: result.longitude
       })
@@ -145,6 +169,14 @@ function periodFor(data) {
   return data.next_1_hours || data.next_6_hours || data.next_12_hours || null
 }
 
+// MET symbol codes are lowercase ASCII identifiers (`[a-z0-9_]`, <= 48 chars);
+// reject non-strings, markup, options or overlong strings at entry.
+var SYMBOL_PATTERN = /^[a-z0-9_]{1,48}$/
+
+function validSymbol(symbol) {
+  return typeof symbol === "string" && SYMBOL_PATTERN.test(symbol) ? symbol : "cloudy"
+}
+
 function pointFromEntry(entry) {
   if (!entry || !entry.data || !entry.data.instant) return null
   var date = new Date(entry.time)
@@ -168,7 +200,7 @@ function pointFromEntry(entry) {
     cloudCover: round(details.cloud_area_fraction, 0),
     windSpeed: round(details.wind_speed, 1),
     windDirection: round(details.wind_from_direction, 0),
-    symbol: String(summary.symbol_code || "cloudy"),
+    symbol: validSymbol(summary.symbol_code),
     precipitation: round(periodDetails.precipitation_amount, 1),
     precipitationOneHour: oneHour ? round(oneHourDetails.precipitation_amount, 1) : null
   }
@@ -274,8 +306,9 @@ function forecastDays(bundle, now) {
     result.push({
       date: dateKey,
       dateObject: dateFromKey(dateKey),
-      high: round(high, 0),
-      low: round(low, 0),
+      // Unrounded: the units conversion rounds once, after converting.
+      high: high,
+      low: low,
       symbol: representative ? representative.symbol : "cloudy",
       precipitation: dailyPrecipitation(dayPoints),
       sunrise: sun.sunrise || "",
@@ -288,9 +321,10 @@ function forecastDays(bundle, now) {
 }
 
 function normalizedSymbol(symbol) {
-  return String(symbol || "cloudy")
+  var code = validSymbol(symbol)
     .replace(/_(day|night|polartwilight)$/, "")
     .replace(/^lightss/, "lights")
+  return code || "cloudy"
 }
 
 function descriptionForSymbol(symbol) {
@@ -338,11 +372,11 @@ function descriptionForSymbol(symbol) {
     heavysnowandthunder: "Heavy snow and thunder",
     heavysnowshowersandthunder: "Heavy snow and thunder"
   }
-  return descriptions[code] || code
+  return Object.prototype.hasOwnProperty.call(descriptions, code) ? descriptions[code] : "Cloudy"
 }
 
 function iconForSymbol(symbol) {
-  var raw = String(symbol || "cloudy")
+  var raw = validSymbol(symbol)
   var code = normalizedSymbol(raw)
   var night = raw.endsWith("_night")
   if (code === "clearsky" || code === "fair") return night ? "\u{f0594}" : "\u{f0599}"
@@ -407,18 +441,36 @@ function pluginEntry(raw, id) {
   return { valid: true, found: false, settings: {} }
 }
 
-// Longest strings in a current() reply, in code points.
+// Longest strings in a current() reply, in UTF-16 code units: readers such
+// as the Foamy lock screen check a string's JavaScript length and drop the
+// whole reply when one is longer.
 var REPLY_LIMITS = { code: 48, condition: 64, location: 80 }
 
-// One line of plain text, at most `limit` code points: control and line
-// separator characters become spaces, runs of spaces collapse.
-function plainText(value, limit) {
-  var text = String(value === undefined || value === null ? "" : value)
+// Single line of plain text with control/line-separator characters turned into
+// spaces, direction formatting characters (Unicode Bidi_Control) dropped, and
+// runs of whitespace collapsed.
+function singleLine(value) {
+  return trimmed(String(value === undefined || value === null ? "" : value)
     .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ")
-    .replace(/\s+/g, " ")
-  text = trimmed(text)
-  var points = Array.from(text)
-  return points.length > limit ? trimmed(points.slice(0, limit).join("")) : text
+    .replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "")
+    .replace(/\s+/g, " "))
+}
+
+// omarchy-notification-send has no `--` separator: a headline or body starting
+// with `-` can be parsed as an option or flag (`--app-name=…`, `--exec`, `-p`).
+// Prefix a space so positional text is never an option.
+function notificationArg(value) {
+  var text = String(value === undefined || value === null ? "" : value)
+  return text.charAt(0) === "-" ? " " + text : text
+}
+
+// One line of plain text, at most `limit` UTF-16 code units and never cut
+// inside a surrogate pair.
+function plainText(value, limit) {
+  var text = singleLine(value)
+  if (text.length <= limit) return text
+  var end = /[\uD800-\uDBFF]/.test(text.charAt(limit - 1)) ? limit - 1 : limit
+  return trimmed(text.slice(0, end))
 }
 
 function wholeOrNull(value) {
@@ -448,8 +500,7 @@ function currentReply(state) {
     var translate = typeof state.translate === "function" ? state.translate : function(key) { return key }
     var days = forecastDays(report, state.now instanceof Date ? state.now : new Date())
     var today = days.length ? days[0] : null
-    var code = String(point.symbol || "")
-    if (!/^[a-z0-9_]+$/.test(code) || code.length > REPLY_LIMITS.code) code = "cloudy"
+    var code = validSymbol(point.symbol)
     var fetched = new Date(report.fetchedAt)
     return {
       ok: true,
@@ -491,6 +542,8 @@ if (typeof module !== "undefined") {
     formatIsoTime: formatIsoTime,
     pluginEntry: pluginEntry,
     REPLY_LIMITS: REPLY_LIMITS,
+    singleLine: singleLine,
+    notificationArg: notificationArg,
     plainText: plainText,
     currentReply: currentReply
   }

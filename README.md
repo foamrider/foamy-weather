@@ -84,15 +84,16 @@ The service only reads `shell.json`.
 | `temperature`, `high`, `low` | Whole degrees in `unit`; `high`/`low` are today's range (`null` when unknown) |
 | `unit` | `"C"` (`units: "metric"`) or `"F"` (`"imperial"`) |
 | `code` | MET Norway's symbol code (`[a-z0-9_]`, at most 48 characters, such as `partlycloudy_night`); anything else reads as `cloudy` |
-| `condition` | The condition in the shell's language (Omarchy → Setup → Language), at most 64 characters |
-| `location` | The forecast's place name, at most 80 characters (show it only if your user wants it) |
+| `condition` | The condition in the shell's language (Omarchy → Setup → Language), at most 64 UTF-16 code units (JavaScript length) |
+| `location` | The forecast's place name, at most 80 UTF-16 code units (show it only if your user wants it) |
 | `updatedAt` | When the forecast was downloaded, UTC ISO 8601 (`""` when unknown); the data may be hours old when MET or the network is unavailable |
 
 `reason` is `pending` (starting, loading, retrying or resolving the automatic
 location: ask again in a few seconds), `no-location` (no place chosen, or
 automatic location failed), `offline`, `unsupported` (no helper or HTTPS for
 this CPU) or `error` (the download failed). Strings are single-line plain
-text. A cold start answers `pending` for about 2 seconds while the network
+text, without direction formatting characters. A cold start answers
+`pending` for about 2 seconds while the network
 settles, then until the download ends: usually a second or two, at most
 about 35 seconds when MET is slow (10 s for the forecast, then up to 8 s for
 each of three sunrise requests). The sunrise requests stop at the first one
@@ -121,9 +122,9 @@ The searched location is stored, owner-only, in
 `$XDG_STATE_HOME` when set); without one, the stock weather location
 (`weather.json` in the same directory) is used. Earlier versions kept it in
 `~/.config/omarchy/weather-location.local.json`: when the widget starts, a
-valid file there is copied to the new place, checked, and then removed. If
-both exist the new file wins; the old one is removed only when it holds the
-same place, so a different or invalid old file is left alone.
+valid location there is copied to state if the new file does not exist. The
+original stays in config so edits and extra fields survive the migration.
+An existing state file takes precedence.
 
 ## Privacy and network use
 
@@ -272,23 +273,24 @@ the offscreen runtime tests. One by one:
 
 ```sh
 for t in tests/*.test.js tests/i18n.test.cjs; do node "$t"; done   # service.test.js: current() and the entry
-python3 -m unittest tests.test_clipboard tests.test_location_privacy
+python3 -m unittest tests.test_location_privacy
 bash tests/test-weather-location.sh
 FOAMY_HELPER="[\"$PWD/bin/aarch64/foamy-weather-helper\"]" node tests/weather-fetch.test.js   # and the two above
 bash tests/kit-check.sh
 python3 "$FOAMY_KIT/preview/i18n_runtime.py" .  # live language switching (foamy-kit's shared check)
 python3 tests/runtime.py                       # needs foamy-kit (FOAMY_KIT)
+python3 tests/keys-runtime.py                  # the popup's keys after Settings closes, in a window; needs foamy-kit
 python3 tests/search-runtime.py                # the location search; needs foamy-kit
-python3 tests/fetch-runtime.py                 # the forecast fetch across place changes; needs foamy-kit
+python3 tests/fetch-runtime.py                 # the fetch: place changes, failures, automatic location; needs foamy-kit
 python3 tests/sky-gpu.py                       # the sky on a GPU (eglfs on a render node); skips without one
 ```
 
 The offscreen tests run on Omarchy 4.5, the installed `/usr/share/omarchy/shell`
-(`FOAMY_HOST_45` picks another 4.5 tree). runtime.py, search-runtime.py and
-fetch-runtime.py set the network state through foamy-kit's fake
+(`FOAMY_HOST_45` picks another 4.5 tree). runtime.py, keys-runtime.py,
+search-runtime.py and fetch-runtime.py set the network state through foamy-kit's fake
 NetworkManager (`preview/fake_nm.py`, on the run's private system bus; it
 needs dbus-python and PyGObject): offline, and for fetch-runtime.py online
-again.
+again (Limited, as behind a VPN).
 
 `preview/Preview.qml` renders mock states with the foamy-kit preview harness
 (`FOAMY_HOST_45=/usr/share/omarchy/shell <foamy-kit>/preview/render.py . --host 4.5`).

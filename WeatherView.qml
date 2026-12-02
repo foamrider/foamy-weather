@@ -23,6 +23,9 @@ PanelKeyCatcher {
 
   required property QtObject controller
   readonly property QtObject c: controller
+  // The FoamyPrefsQueue the settings save through, for the Settings page
+  // (null in the preview).
+  property QtObject queue: null
 
   readonly property var forecastDays: c.contentActive && !c.editingLocation ? Model.forecastDays(c.report, c.now) : []
   readonly property var selectedDay: forecastDays.length ? forecastDays[Math.max(0, Math.min(c.selectedDayIndex, forecastDays.length - 1))] : null
@@ -126,7 +129,9 @@ PanelKeyCatcher {
   onTabRequested: function (direction) {
     c.switchPanel(direction)
   }
-  onTextKey: function (text) {
+  onTextKey: function (text, modifiers) {
+    if (!cursor.plain(modifiers))
+      return
     if (text === "s")
       c.startEditingLocation()
     else if (text === "r")
@@ -151,10 +156,6 @@ PanelKeyCatcher {
         Qt.callLater(function () {
           if (settingsLoader.item)
             settingsLoader.item.focusBack()
-        })
-      else
-        Qt.callLater(function () {
-          view.forceActiveFocus()
         })
     }
   }
@@ -206,6 +207,7 @@ PanelKeyCatcher {
         width: parent.width
         centered: true
         settingsHasCursor: cursor.at(view.settingsStop)
+        cursorByKeys: cursor.byKeys
         onSettingsClicked: view.c.startEditingLocation()
         onSettingsHovered: function (hovered) {
           if (hovered)
@@ -469,6 +471,7 @@ PanelKeyCatcher {
         // A note about what is shown: loading a new place, stale data, or an error.
         Rectangle {
           id: note
+          objectName: "weatherNote"
           readonly property bool info: view.c.statusText !== "" || view.c.errorIsStale
           readonly property string message: view.c.statusText || view.c.errorText
           visible: message !== ""
@@ -484,11 +487,12 @@ PanelKeyCatcher {
             anchors.verticalCenter: parent.verticalCenter
             spacing: FoamyStyle.gap
             FoamyIcon {
+              objectName: "weatherNoteIcon"
               anchors.verticalCenter: parent.verticalCenter
               width: FoamyStyle.iconSize
               height: width
               name: note.info ? "info" : "triangle-alert"
-              color: note.info ? Commons.Color.accent : Commons.Color.urgent
+              color: note.info ? Commons.Color.accent : FoamyPalette.onSurface(Commons.Color.urgent, Qt.tint(FoamyPalette.background, note.color))
             }
             Text {
               anchors.verticalCenter: parent.verticalCenter
@@ -512,6 +516,7 @@ PanelKeyCatcher {
         }
 
         Label {
+          anchors.left: parent.left
           text: FoamyI18n.t("Three-day forecast")
           visible: view.forecastDays.length > 0
         }
@@ -569,6 +574,7 @@ PanelKeyCatcher {
                   }
                 }
                 Row {
+                  anchors.left: parent.left
                   spacing: Style.space(9)
                   WeatherConditionIcon {
                     width: Style.space(36)
@@ -589,6 +595,7 @@ PanelKeyCatcher {
                   }
                 }
                 Row {
+                  anchors.left: parent.left
                   spacing: Style.space(6)
                   FoamyIcon {
                     width: Style.space(13)
@@ -605,9 +612,18 @@ PanelKeyCatcher {
                 }
               }
               HoverHandler {
+                property point scenePoint
                 cursorShape: Qt.PointingHandCursor
-                onHoveredChanged: if (hovered)
+                onHoveredChanged: if (hovered) {
+                  scenePoint = point.scenePosition
                   cursor.hover(dayCard.index)
+                }
+                onPointChanged: {
+                  var at = point.scenePosition
+                  if (hovered && cursor.byKeys && (at.x !== scenePoint.x || at.y !== scenePoint.y))
+                    cursor.hover(dayCard.index)
+                  scenePoint = at
+                }
               }
               TapHandler {
                 onTapped: view.activate(dayCard.index)
@@ -706,6 +722,7 @@ PanelKeyCatcher {
           refreshEnabled: view.c.networkReady
           refreshTooltip: view.c.loading ? FoamyI18n.t("Refreshing…") : (!view.c.networkReady ? FoamyI18n.t("Waiting for network…") : FoamyI18n.t("Refresh"))
           refreshHasCursor: cursor.at(view.refreshStop)
+          cursorByKeys: cursor.byKeys
           onRefreshHovered: function (hovered) {
             if (hovered)
               cursor.hover(view.refreshStop)
@@ -733,6 +750,7 @@ PanelKeyCatcher {
       active = true
     sourceComponent: WeatherSettings {
       controller: view.c
+      queue: view.queue
     }
   }
 }
