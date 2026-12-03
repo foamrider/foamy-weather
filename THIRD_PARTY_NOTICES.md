@@ -12,9 +12,9 @@ How the lists are made:
 
 ## `foamy-weather-helper`
 
-- `bin/aarch64/foamy-weather-helper`: sha256 `e4be2c190e30bdaf747d64a477dd4c7991675def627553585503b354da315cfa`
-- `bin/x86_64/foamy-weather-helper`: sha256 `a636f917e8f4437cc54073b269c2be7310d2fae0a80eaa7d57e42961fef527ae`
-- `native/native.pin`: source `133aa9c086dd27869889ed5cbc6a43c28c2d6db933a5104ba5b192d89a106603`, toolchain 1.99.1
+- `bin/aarch64/foamy-weather-helper`: sha256 `234ed3978d744cdbd6a218886352f7bd09c778d8345df7e1a474ad688c51bc5d`
+- `bin/x86_64/foamy-weather-helper`: sha256 `653139dec4306e700dcb6bc50325fe6447dd52e287a501f54d139b841a4fc047`
+- `native/native.pin`: source `4829f091179defe0e24022a171a889129c2fb1dc5e39e0886b3d6984b1fdf9d4`, toolchain 1.99.1
 
 ### Crates linked into `foamy-weather-helper`
 

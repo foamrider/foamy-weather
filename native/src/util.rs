@@ -122,8 +122,12 @@ pub fn cache_root() -> PathBuf {
 /// A user agent from `name` (non-empty, printable ASCII, so it cannot
 /// break the request head), else the default.
 pub fn user_agent(name: &str) -> String {
-    std::env::var(name)
-        .ok()
+    valid_user_agent(std::env::var(name).ok())
+}
+
+/// `value` when it is non-empty printable ASCII, else the default.
+fn valid_user_agent(value: Option<String>) -> String {
+    value
         .filter(|v| !v.is_empty() && v.bytes().all(|b| (0x20..0x7f).contains(&b)))
         .unwrap_or_else(|| DEFAULT_USER_AGENT.to_string())
 }
@@ -287,17 +291,27 @@ pub struct Local {
     pub offset: i64,
 }
 
-/// `localtime_r` (TZ or /etc/localtime, as `date`; musl and glibc load the
-/// zone themselves); UTC when it fails.
-pub fn local(time: i64) -> Local {
+/// `localtime_r` for `time`; `None` when it fails.
+fn local_tm(time: i64) -> Option<libc::tm> {
     let mut tm = std::mem::MaybeUninit::<libc::tm>::zeroed();
     // time_t is 64 bits on both targets (x86_64, aarch64; musl >= 1.2).
     let t: i64 = time;
     // SAFETY: `t` (a 64-bit time_t) and `tm` are valid for the call;
-    // localtime_r reads `t` and writes only `tm`.
-    let ok =
-        !unsafe { libc::localtime_r(std::ptr::from_ref(&t).cast(), tm.as_mut_ptr()) }.is_null();
-    if !ok {
+    // localtime_r reads `t` and writes only `tm`. `tm` is read only after
+    // localtime_r succeeded and initialised it.
+    unsafe {
+        if libc::localtime_r(std::ptr::from_ref(&t).cast(), tm.as_mut_ptr()).is_null() {
+            None
+        } else {
+            Some(tm.assume_init())
+        }
+    }
+}
+
+/// `localtime_r` (TZ or /etc/localtime, as `date`; musl and glibc load the
+/// zone themselves); UTC when it fails.
+pub fn local(time: i64) -> Local {
+    let Some(tm) = local_tm(time) else {
         let (year, month, day) = civil_from_days(time.div_euclid(86400));
         let rest = time.rem_euclid(86400);
         return Local {
@@ -309,9 +323,7 @@ pub fn local(time: i64) -> Local {
             second: (rest % 60) as u32,
             offset: 0,
         };
-    }
-    // SAFETY: localtime_r succeeded and initialised `tm`.
-    let tm = unsafe { tm.assume_init() };
+    };
     Local {
         year: tm.tm_year as i64 + 1900,
         month: (tm.tm_mon + 1) as u32,
@@ -518,13 +530,9 @@ mod tests {
 
     #[test]
     fn user_agents_must_be_printable_ascii() {
-        // SAFETY of set_var: unit tests in this module are the only users of
-        // these variable names.
-        unsafe { std::env::set_var("FOAMY_WEATHER_TEST_UA", "agent/1.0 (x)") };
-        assert_eq!(user_agent("FOAMY_WEATHER_TEST_UA"), "agent/1.0 (x)");
-        unsafe { std::env::set_var("FOAMY_WEATHER_TEST_UA", "bad\r\nX-Injected: 1") };
-        assert_eq!(user_agent("FOAMY_WEATHER_TEST_UA"), DEFAULT_USER_AGENT);
-        unsafe { std::env::set_var("FOAMY_WEATHER_TEST_UA", "") };
-        assert_eq!(user_agent("FOAMY_WEATHER_TEST_UA"), DEFAULT_USER_AGENT);
+        let valid = |value: &str| valid_user_agent(Some(value.to_string()));
+        assert_eq!(valid("agent/1.0 (x)"), "agent/1.0 (x)");
+        assert_eq!(valid("bad\r\nX-Injected: 1"), DEFAULT_USER_AGENT);
+        assert_eq!(valid(""), DEFAULT_USER_AGENT);
     }
 }

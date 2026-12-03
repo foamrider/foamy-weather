@@ -946,9 +946,8 @@ mod tests {
     /// A loopback port whose accept queue is full: the kernel drops SYNs,
     /// so connecting hangs like an unreachable address.
     fn blackhole() -> (TcpListener, Vec<TcpStream>) {
-        use std::os::fd::AsRawFd;
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 0) }, 0);
+        rustix::net::listen(&listener, 0).unwrap();
         let address = listener.local_addr().unwrap();
         let mut fillers = Vec::new();
         while let Ok(stream) = TcpStream::connect_timeout(&address, Duration::from_millis(300)) {
