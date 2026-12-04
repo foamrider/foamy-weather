@@ -5,7 +5,7 @@
 crate native
 binary foamy-weather-helper
 toolchain 1.99.1
-kit 0.17.2
+kit 0.17.3
 source 8903b5fc0ebabdd3d46b7a9936008c77a361a74d13f15728ca39613f53857ead
 234ed3978d744cdbd6a218886352f7bd09c778d8345df7e1a474ad688c51bc5d  bin/aarch64/foamy-weather-helper
 653139dec4306e700dcb6bc50325fe6447dd52e287a501f54d139b841a4fc047  bin/x86_64/foamy-weather-helper
