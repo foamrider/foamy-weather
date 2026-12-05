@@ -25,9 +25,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 KIT = Path(os.environ.get("FOAMY_KIT", Path.home() / "GitHub/Personal/foamy-kit"))
-# 4.5 is the installed shell (FOAMY_HOST_45 overrides it). Set before the
-# harness reads it.
-os.environ.setdefault("FOAMY_HOST_45", "/usr/share/omarchy/shell")
 sys.path.insert(0, str(KIT / "preview"))
 import harness  # noqa: E402
 
@@ -105,7 +102,7 @@ def main():
         return 0
     status = 0
     for animate in ("true", "false"):
-        run = harness.Run("4.5", SHELL, plugin=ROOT, prefix="foamy-weather-sky-gpu-")
+        run = harness.Run(harness.test_host(), SHELL, plugin=ROOT, prefix="foamy-weather-sky-gpu-")
         shots = run.base / "shots"
         shots.mkdir()
         run.root.joinpath("shell.qml").write_text(SHELL.replace("%OUT%", str(shots)).replace("%ANIMATE%", animate))

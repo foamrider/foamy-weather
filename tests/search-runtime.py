@@ -1,4 +1,4 @@
-"""The location search in the real Panel, offscreen on Omarchy 4.5 (foamy-kit
+"""The location search in the real Panel, offscreen on Omarchy 4.5 or 4.6 (foamy-kit
 harness), with the real helper against the loopback stand-in for Open-Meteo
 (tests/fakenet.py): a search cancelled by further typing must not report its
 own end (killed, no output) as a failed search, also when the new text trims
@@ -30,7 +30,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 KIT = Path(os.environ.get("FOAMY_KIT", Path.home() / "GitHub/Personal/foamy-kit"))
-os.environ.setdefault("FOAMY_HOST_45", "/usr/share/omarchy/shell")
 sys.path.insert(0, str(KIT / "preview"))
 sys.path.insert(0, str(ROOT / "tests"))
 import fake_nm  # noqa: E402
@@ -374,7 +373,9 @@ def slow_stop(certs, certs_dir):
         .replace("RELEASE", json.dumps(str(release)))
     )
     with fakenet.Server(certs, {"search": slow_search}) as server:
-        run = harness.Run("4.5", shell, plugin=plugin, prefix="foamy-weather-search-", system_bus="private")
+        run = harness.Run(
+            harness.test_host(), shell, plugin=plugin, prefix="foamy-weather-search-", system_bus="private"
+        )
         connectivity = run.base / "connectivity"
         fake_nm.set_connectivity(connectivity, fake_nm.NONE)
         run.env = fakenet.network_env(run.env, server.port, certs["ca"])
@@ -399,7 +400,12 @@ def main():
         with fakenet.Server(certs, {"search": slow_search}) as server:
             # Norwegian (nb): the search must ask for Norwegian names (no).
             run = harness.Run(
-                "4.5", shell, plugin=ROOT, prefix="foamy-weather-search-", system_bus="private", language="nb"
+                harness.test_host(),
+                shell,
+                plugin=ROOT,
+                prefix="foamy-weather-search-",
+                system_bus="private",
+                language="nb",
             )
             RUN_BASE = run.base
             connectivity = run.base / "connectivity"

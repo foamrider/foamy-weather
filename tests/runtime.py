@@ -1,4 +1,4 @@
-"""Load the real plugin offscreen on Omarchy 4.5 (foamy-kit harness) and check
+"""Load the real plugin offscreen on Omarchy 4.5 or 4.6 (foamy-kit harness) and check
 the shared service, leader election, lazy popup body, settings read through
 the schema and saving (a Units pick the save queue refuses gives way to the
 saved choice at once), copying a legacy searched location to state, report
@@ -14,7 +14,7 @@ it; refresh starts an idle service; settings come from its shell.json entry,
 which it never writes; current() on demand and its idle timeout. On a host
 with no service entry, two bars still give one live handler (the leader
 Panel's), and every function acts through it. The steps wait on conditions.
-The host is the installed 4.5 shell (FOAMY_HOST_45 picks another 4.5 tree).
+The kit selects the configured test shell or the installed Omarchy release.
 
   python3 tests/runtime.py
 
@@ -38,9 +38,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 KIT = Path(os.environ.get("FOAMY_KIT", Path.home() / "GitHub/Personal/foamy-kit"))
-# 4.5 is the installed shell (FOAMY_HOST_45 overrides it). Set before the
-# harness reads it.
-os.environ.setdefault("FOAMY_HOST_45", "/usr/share/omarchy/shell")
 sys.path.insert(0, str(KIT / "preview"))
 sys.path.insert(0, str(ROOT / "tests"))
 import fake_nm  # noqa: E402
@@ -542,7 +539,7 @@ def notification_problems(calls, fields):
 
 def main():
     argparse.ArgumentParser(description=__doc__.splitlines()[0]).parse_args()
-    host = "4.5"
+    host = harness.test_host()
     # The right-click summary goes to this stand-in, never to a real notification.
     notify = '#!/bin/sh\nprintf \'%s\\0\' "$@" >> "$FOAMY_OUT/notify.argv"\n'
     run = harness.Run(

@@ -1,4 +1,4 @@
-"""The forecast fetch in the real WeatherService, offscreen on Omarchy 4.5
+"""The forecast fetch in the real WeatherService, offscreen on the selected Omarchy shell
 (foamy-kit harness), with the real helper against the loopback stand-in for
 MET Norway (tests/fakenet.py). The network goes down and up through the
 kit's fake NetworkManager (preview/fake_nm.py) on the run's private system
@@ -36,7 +36,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 KIT = Path(os.environ.get("FOAMY_KIT", Path.home() / "GitHub/Personal/foamy-kit"))
-os.environ.setdefault("FOAMY_HOST_45", "/usr/share/omarchy/shell")
 sys.path.insert(0, str(KIT / "preview"))
 sys.path.insert(0, str(ROOT / "tests"))
 import fake_nm  # noqa: E402
@@ -434,7 +433,9 @@ def main():
             .replace("AGENT", json.dumps(AGENT))
         )
         with fakenet.Server(certs, {"forecast": forecast, "reverse": reverse}) as server:
-            run = harness.Run("4.5", shell, plugin=ROOT, prefix="foamy-weather-fetch-", system_bus="private")
+            run = harness.Run(
+                harness.test_host(), shell, plugin=ROOT, prefix="foamy-weather-fetch-", system_bus="private"
+            )
             # GeoClue's demo prints the position and keeps running; the helper
             # reads it and stops it at its deadline.
             geoclue = run.base / "where-am-i"
