@@ -580,28 +580,28 @@ def main():
             requests = server.paths()
     if requests:
         run.ok = False
-        print(f"{host}: requests went out while offline: {requests}")
+        print(f"{run.host_name}: requests went out while offline: {requests}")
     checks = [line.split("FOAMY OK ", 1)[1] for line in run.log.splitlines() if "FOAMY OK " in line]
     state = home / ".local/state/omarchy/settings/foamy-weather-location.json"
     if not legacy.is_file() or not state.is_file() or (state.stat().st_mode & 0o777) != 0o600:
         run.ok = False
-        print(f"{host}: the legacy location was not copied to an owner-only state file")
+        print(f"{run.host_name}: the legacy location was not copied to an owner-only state file")
     # The service entry reads shell.json and never writes it (only the bar saves).
     if shell_json.read_bytes() != shell_json_bytes:
         run.ok = False
-        print(f"{host}: shell.json was rewritten: {shell_json.read_text()!r}")
+        print(f"{run.host_name}: shell.json was rewritten: {shell_json.read_text()!r}")
     # NUL-separated, four fields per call: -g, the glyph, the title, the body.
     argv_file = run.out / "notify.argv"
     fields = argv_file.read_text().split("\0")[:-1] if argv_file.exists() else []
     calls = [fields[i : i + 4] for i in range(0, len(fields), 4)]
     for problem in notification_problems(calls, fields):
         run.ok = False
-        print(f"{host}: {problem}")
+        print(f"{run.host_name}: {problem}")
     if run.ok:
-        print(f"{host}: {len(checks)} checks passed")
+        print(f"{run.host_name}: {len(checks)} checks passed")
         run.cleanup()
         sys.exit(0)
-    print(f"{host}: FAILED (log {run.base}/qs.log)")
+    print(f"{run.host_name}: FAILED (log {run.base}/qs.log)")
     print("\n".join(run.failures() or run.log.splitlines()[-30:]))
     sys.exit(1)
 

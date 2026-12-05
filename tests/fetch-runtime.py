@@ -478,13 +478,13 @@ def main():
     problems = request_problems(forecasts, log, argvs, failed_argvs)
     if run.ok and problems:
         run.ok = False
-        print("\n".join(f"4.5: {problem}" for problem in problems))
+        print("\n".join(f"{run.host_name}: {problem}" for problem in problems))
     checks = [line.split("FOAMY OK ", 1)[1] for line in run.log.splitlines() if "FOAMY OK " in line]
     if run.ok:
-        print(f"4.5: {len(checks)} fetch checks passed")
+        print(f"{run.host_name}: {len(checks)} fetch checks passed")
         run.cleanup()
         return 0
-    print(f"4.5: FAILED (log {run.base}/qs.log)")
+    print(f"{run.host_name}: FAILED (log {run.base}/qs.log)")
     print("\n".join(run.failures() or run.log.splitlines()[-30:]))
     return 1
 
