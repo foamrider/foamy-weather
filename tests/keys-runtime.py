@@ -1,5 +1,5 @@
 """The popup's keys after Settings closes, in the real Panel offscreen on
-Omarchy 4.5 (foamy-kit harness), with real key presses and clicks. The popup
+the selected Omarchy shell (foamy-kit harness), with real key presses and clicks. The popup
 is shown in a window here (tests/runtime.py has none, so no item gets the
 keys there). When Settings hides, the keys must come back to the view
 (foamy-kit's FoamyPopup and SafeTextField give them to the popup body):
@@ -29,7 +29,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 KIT = Path(os.environ.get("FOAMY_KIT", Path.home() / "GitHub/Personal/foamy-kit"))
-os.environ.setdefault("FOAMY_HOST_45", "/usr/share/omarchy/shell")
 sys.path.insert(0, str(KIT / "preview"))
 sys.path.insert(0, str(ROOT / "tests"))
 import fake_nm
@@ -103,7 +102,7 @@ ShellRoot {
     ScreenSim { id: sim }
     Item { TestEvent { id: ev } }
     // The bar button the popup hangs from.
-    Item { id: holder; x: sim.anchor.x; y: sim.anchor.y; width: sim.anchor.width; height: sim.anchor.height }
+    Item { id: holder; parent: sim.anchor; anchors.fill: parent }
   }
   MockBar { id: bar }
   FoamyWait { id: wait }
@@ -363,7 +362,7 @@ ShellRoot {
 
 def main():
     run = harness.Run(
-        "4.5",
+        harness.test_host(),
         SHELL,
         plugin=ROOT,
         prefix="foamy-weather-keys-",
@@ -384,13 +383,13 @@ def main():
             requests = server.paths()
     if requests:
         run.ok = False
-        print(f"4.5: requests went out while offline: {requests}")
+        print(f"{run.host_name}: requests went out while offline: {requests}")
     checks = [line.split("FOAMY OK ", 1)[1] for line in run.log.splitlines() if "FOAMY OK " in line]
     if run.ok:
-        print(f"4.5: {len(checks)} key checks passed")
+        print(f"{run.host_name}: {len(checks)} key checks passed")
         run.cleanup()
         return 0
-    print(f"4.5: FAILED (log {run.base}/qs.log)")
+    print(f"{run.host_name}: FAILED (log {run.base}/qs.log)")
     print("\n".join(run.failures() or run.log.splitlines()[-30:]))
     return 1
 
