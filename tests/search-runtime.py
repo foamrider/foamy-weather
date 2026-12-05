@@ -1,4 +1,4 @@
-"""The location search in the real Panel, offscreen on Omarchy 4.5 (foamy-kit
+"""The location search in the real Panel, offscreen on Omarchy 4.5 or 4.6 (foamy-kit
 harness), with the real helper against the loopback stand-in for Open-Meteo
 (tests/fakenet.py): a search cancelled by further typing must not report its
 own end (killed, no output) as a failed search, also when the new text trims
@@ -30,7 +30,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 KIT = Path(os.environ.get("FOAMY_KIT", Path.home() / "GitHub/Personal/foamy-kit"))
-os.environ.setdefault("FOAMY_HOST_45", "/usr/share/omarchy/shell")
 sys.path.insert(0, str(KIT / "preview"))
 sys.path.insert(0, str(ROOT / "tests"))
 import fake_nm  # noqa: E402
@@ -374,7 +373,9 @@ def slow_stop(certs, certs_dir):
         .replace("RELEASE", json.dumps(str(release)))
     )
     with fakenet.Server(certs, {"search": slow_search}) as server:
-        run = harness.Run("4.5", shell, plugin=plugin, prefix="foamy-weather-search-", system_bus="private")
+        run = harness.Run(
+            harness.test_host(), shell, plugin=plugin, prefix="foamy-weather-search-", system_bus="private"
+        )
         connectivity = run.base / "connectivity"
         fake_nm.set_connectivity(connectivity, fake_nm.NONE)
         run.env = fakenet.network_env(run.env, server.port, certs["ca"])
@@ -382,10 +383,10 @@ def slow_stop(certs, certs_dir):
         with fake_nm.start(run.system_bus_address, connectivity):
             run.run(timeout=60)
     if run.ok:
-        print("4.5: a search due while the stopped helper exits still runs")
+        print(f"{run.host_name}: a search due while the stopped helper exits still runs")
         run.cleanup()
         return True
-    print(f"4.5: slow stop FAILED (log {run.base}/qs.log)")
+    print(f"{run.host_name}: slow stop FAILED (log {run.base}/qs.log)")
     print("\n".join(run.failures() or run.log.splitlines()[-30:]))
     return False
 
@@ -399,7 +400,12 @@ def main():
         with fakenet.Server(certs, {"search": slow_search}) as server:
             # Norwegian (nb): the search must ask for Norwegian names (no).
             run = harness.Run(
-                "4.5", shell, plugin=ROOT, prefix="foamy-weather-search-", system_bus="private", language="nb"
+                harness.test_host(),
+                shell,
+                plugin=ROOT,
+                prefix="foamy-weather-search-",
+                system_bus="private",
+                language="nb",
             )
             RUN_BASE = run.base
             connectivity = run.base / "connectivity"
@@ -415,10 +421,10 @@ def main():
     checks = [line.split("FOAMY OK ", 1)[1] for line in run.log.splitlines() if "FOAMY OK " in line]
     if run.ok and len(searches) != 4:
         run.ok = False
-        print(f"4.5: expected four searches at the stand-in, saw {searches}")
+        print(f"{run.host_name}: expected four searches at the stand-in, saw {searches}")
     if run.ok and not all("&language=no&" in path for path in searches):
         run.ok = False
-        print(f"4.5: a search did not ask for Norwegian names: {searches}")
+        print(f"{run.host_name}: a search did not ask for Norwegian names: {searches}")
     # The helper is the only writer of the searched place: owner-only, exactly
     # the chosen result (it exits 2 on any extra argument, so the place must
     # have come on stdin).
@@ -428,18 +434,20 @@ def main():
         or (saved.stat().st_mode & 0o777) != 0o600
     ):
         run.ok = False
-        print(f"4.5: the chosen place was not saved privately: {saved.read_text() if saved.exists() else 'missing'}")
+        print(
+            f"{run.host_name}: the chosen place was not saved privately: {saved.read_text() if saved.exists() else 'missing'}"
+        )
     if run.ok and not any("geocode" in argv for argv in ARGVS):
         run.ok = False
-        print(f"4.5: the search helper was not seen while it ran: {ARGVS}")
+        print(f"{run.host_name}: the search helper was not seen while it ran: {ARGVS}")
     if run.ok and any("Oslo" in part or "Bergen" in part for argv in ARGVS for part in argv):
         run.ok = False
-        print(f"4.5: the query reached the helper's argv: {ARGVS}")
+        print(f"{run.host_name}: the query reached the helper's argv: {ARGVS}")
     if run.ok:
-        print(f"4.5: {len(checks)} search checks passed")
+        print(f"{run.host_name}: {len(checks)} search checks passed")
         run.cleanup()
     else:
-        print(f"4.5: FAILED (log {run.base}/qs.log)")
+        print(f"{run.host_name}: FAILED (log {run.base}/qs.log)")
         print("\n".join(run.failures() or run.log.splitlines()[-30:]))
     with tempfile.TemporaryDirectory(prefix="foamy-weather-search-") as certs_dir:
         slow_ok = slow_stop(fakenet.make_certs(certs_dir), certs_dir)

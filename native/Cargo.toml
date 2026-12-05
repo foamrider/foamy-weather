@@ -21,3 +21,8 @@ sha2 = { version = "0.10", default-features = false }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 # localtime_r: the local date and UTC offset `date` printed (TZ, /etc/localtime).
 libc = "0.2.153"
+
+[dev-dependencies]
+# listen(fd, 0) in the http tests: a loopback port that drops connections.
+# Tests only; the helper binaries are built without `net`.
+rustix = { version = "1.1", default-features = false, features = ["net"] }
