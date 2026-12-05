@@ -6,7 +6,7 @@ Current weather and a three-day forecast.
 
 ## Install
 
-Requires Omarchy 4.5, Bash, and, for
+Requires Omarchy 4.5 or 4.6, Bash, and, for
 pasting into the location search, `jq`, GNU coreutils and `wl-paste`
 (wl-clipboard). Forecasts, location search and place names come from the
 plugin's bundled helper, `bin/<arch>/foamy-weather-helper` (static binaries for
