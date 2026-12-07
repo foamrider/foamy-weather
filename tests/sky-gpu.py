@@ -1,21 +1,18 @@
-"""The sky on a real GPU (headless: eglfs on a DRM render node), on the 4.5
-host via the foamy-kit harness (the installed shell, or FOAMY_HOST_45). Skipped when there is no render node or no
-eglfs platform plugin; the offscreen software renderer cannot draw the sky.
+"""The Aurora & Celestial sky on a real GPU (headless: eglfs on a DRM render
+node), on the Omarchy test host via the foamy-kit harness. Skipped when there
+is no render node or no eglfs platform plugin; the offscreen software renderer
+draws no ShaderEffect.
 
-The sky's motion gates are checked here too: it runs no frames while hidden
-or under reduced motion and draws nothing without known weather (under the
-software renderer it never draws, so these hold whatever the gates do).
-
-Regression: the sky must keep its cloud structure when it lands in another
-window (Quickshell replaces a layer-shell popup's window across close and
-open). A one-shot (live: false) copy of the noise texture came back empty
-there, leaving a smooth gradient with no clouds; the reduced-motion still
-frame was lost the same way.
+Checks:
+1. Clear winter night renders the Aurora Borealis curtains and starfield, and
+   keeps them intact when Quickshell replaces the popup's window across close
+   and open (both animated and reduced-motion still mode).
+2. Overcast night hides the aurora curtains behind the cloud deck.
+3. Motion and visibility gates: idle while hidden, frozen clock under reduced
+   motion (`animate: false`), animating when shown with motion, and undrawn
+   for unknown weather symbols.
 
   python3 tests/sky-gpu.py
-
-"Cloud structure" is the high-pass texture of the band (pixels minus a 9 px
-box blur): about 1.7 with the noise, about 0.7 (dither only) without.
 """
 
 import glob
@@ -37,6 +34,7 @@ ShellRoot {
   property var win: null
   property Item holder: null
   property Item sky: null
+  property real frozenElapsed: -1
   function makeWindow() { return Qt.createQmlObject('import Quickshell; FloatingWindow { implicitWidth: 560; implicitHeight: 230; color: "#1e1e2e" }', shell) }
   function grab(name) { sky.grabToImage(function(r) { r.saveToFile("%OUT%/" + name + ".png"); console.log("GRAB " + name) }) }
   function check(ok, what) { console.log((ok ? "FOAMY OK " : "FOAMY FAIL ") + what) }
@@ -45,30 +43,38 @@ ShellRoot {
     holder = Qt.createQmlObject('import QtQuick; Item { width: 560; height: 230 }', shell)
     holder.parent = win.contentItem
     sky = Qt.createQmlObject('import QtQuick; import "plugin" as W; W.WeatherBackground { width: 560; height: 230; shown: true; animate: %ANIMATE%;'
-      + ' current: ({ symbol: "cloudy", windSpeed: 1.4, cloudCover: 100 }); now: new Date(2026, 10, 1, 11, 59, 0); location: ({ latitude: 59.75, longitude: 10.0 }) }', holder)
+      + ' current: ({ symbol: "clearsky_night", windSpeed: 2.4, cloudCover: 5 }); now: new Date(2026, 11, 15, 22, 30, 0); location: ({ latitude: 69.65, longitude: 18.96 }) }', holder)
   }
   Timer {
-    interval: 1200; repeat: true; running: true
+    interval: 800; repeat: true; running: true
     onTriggered: {
       switch (shell.step++) {
       case 0: shell.grab("start"); break
-      // One window at a time (eglfs): leave the first, then a new one.
+      // One window at a time (eglfs): destroy the first, then move to a new one.
       case 1: shell.holder.parent = null; shell.win.destroy(); break
       case 2: shell.win = shell.makeWindow(); shell.holder.parent = shell.win.contentItem; break
       case 3: shell.grab("moved"); break
-      // The motion gates, observable only where the sky can draw: no frames
-      // while hidden or under reduced motion, nothing to draw without weather.
       case 4:
-        var sky = shell.sky, current = sky.current
+        shell.sky.current = { symbol: "cloudy", windSpeed: 2.4, cloudCover: 100 }
+        break
+      case 5: shell.grab("overcast"); break
+      case 6:
+        var sky = shell.sky
         sky.shown = false
         shell.check(!sky.animating && !sky.drawable, "the sky is idle while hidden")
         sky.shown = true; sky.animate = false
+        shell.frozenElapsed = sky.elapsed
         shell.check(!sky.animating && sky.drawable, "the sky stays still under reduced motion")
-        sky.animate = true
-        shell.check(sky.animating, "the sky animates when shown with motion")
-        sky.current = { symbol: "nonsense" }
-        shell.check(!sky.drawable && !sky.animating, "the sky draws nothing without known weather")
-        sky.current = current; sky.animate = %ANIMATE%
+        break
+      case 7:
+        var s = shell.sky
+        shell.check(s.elapsed === shell.frozenElapsed, "reduced motion advances no shader clock")
+        s.animate = true
+        shell.check(s.animating, "the sky animates when shown with motion")
+        s.current = { symbol: "nonsense" }
+        shell.check(!s.drawable && !s.animating, "the sky draws nothing without known weather")
+        s.current = { symbol: "clearsky_night", windSpeed: 2.4, cloudCover: 5 }
+        s.animate = %ANIMATE%
         break
       default: console.log(shell.sky.supported ? "FOAMY DONE" : "FOAMY FAIL no GPU renderer"); Qt.quit()
       }
@@ -78,14 +84,15 @@ ShellRoot {
 """
 
 
-def texture(path):
-    from PIL import Image, ImageFilter
+def aurora_chroma(path):
+    """98th-percentile emerald green excess over the red/blue average in the upper sky."""
+    from PIL import Image
     import numpy as np
 
-    image = Image.open(path).convert("L")
-    a = np.asarray(image, dtype=float)
-    b = np.asarray(image.filter(ImageFilter.BoxBlur(9)), dtype=float)
-    return float((a - b)[10:150, 10:-10].std())
+    rgb = np.asarray(Image.open(path).convert("RGB"), dtype=float)[12:140, 16:-16]
+    # Emerald aurora (#34d399) lifts green well above (R + B) / 2; plain navy/slate night skies stay <= 0.
+    emerald = np.maximum(0.0, rgb[:, :, 1] - 0.5 * (rgb[:, :, 0] + rgb[:, :, 2]))
+    return float(np.percentile(emerald, 98))
 
 
 def main():
@@ -120,14 +127,19 @@ def main():
         run.env.pop("QT_QUICK_BACKEND", None)
         run.run(timeout=60)
         mode = "animated" if animate == "true" else "still (reduced motion)"
-        if not run.ok or not (shots / "moved.png").exists():
+        if not run.ok or not (shots / "overcast.png").exists():
             print(f"sky-gpu {mode}: FAILED (log {run.base}/qs.log)")
             print("\n".join(run.failures() or run.log.splitlines()[-20:]))
             status = 1
             continue
-        start, moved = texture(shots / "start.png"), texture(shots / "moved.png")
-        ok = start >= 1.2 and moved >= max(1.2, 0.75 * start)
-        print(f"sky-gpu {mode}: cloud texture {start:.2f} -> {moved:.2f} in a new window: {'ok' if ok else 'LOST'}")
+        start = aurora_chroma(shots / "start.png")
+        moved = aurora_chroma(shots / "moved.png")
+        overcast = aurora_chroma(shots / "overcast.png")
+        ok = start >= 16.0 and moved >= 16.0 and overcast <= 2.0
+        print(
+            f"sky-gpu {mode}: aurora chroma {start:.1f} -> {moved:.1f} in new window, "
+            f"overcast night {overcast:.1f}: {'ok' if ok else 'FAILED'}"
+        )
         if ok:
             run.cleanup()
         else:

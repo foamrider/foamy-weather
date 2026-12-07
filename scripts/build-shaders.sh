@@ -8,6 +8,6 @@ if [[ ! -x "$qsb_bin" ]]; then
   exit 1
 fi
 "$qsb_bin" --glsl '330,300 es' -c \
-  -o "$plugin_dir/shaders/atmosphere.frag.qsb" "$plugin_dir/shaders/atmosphere.frag"
+  -o "$plugin_dir/shaders/sky.frag.qsb" "$plugin_dir/shaders/sky.frag"
 "$qsb_bin" --glsl '330,300 es' -c \
-  -o "$plugin_dir/shaders/atmosphere.vert.qsb" "$plugin_dir/shaders/atmosphere.vert"
+  -o "$plugin_dir/shaders/sky.vert.qsb" "$plugin_dir/shaders/sky.vert"

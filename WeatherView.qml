@@ -180,6 +180,8 @@ PanelKeyCatcher {
       surfaceColor: Commons.Color.popups.background
       lightTheme: view.lightTheme
       cornerRadius: band.topRadius
+      splashY: stripSlot.visible && strip.height > 0 ? band.height - FoamyStyle.bandPaddingBottom - strip.height : -1
+      splashMargin: FoamyStyle.padding
       onFailed: view.skyFailed = true
     }
   }
@@ -359,6 +361,7 @@ PanelKeyCatcher {
         // hero slot keeps clear of the Settings button on both sides; the
         // strip runs to the band's own padding instead.
         Item {
+          id: stripSlot
           visible: !!view.current
           Layout.fillWidth: true
           Layout.topMargin: FoamyStyle.gapLarge

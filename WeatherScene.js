@@ -21,6 +21,11 @@ function bounded(value, fallback, minimum, maximum) {
     ? Math.max(minimum, Math.min(maximum, value)) : fallback
 }
 
+function smoothstep(edge0, edge1, value) {
+  var t = bounded((value - edge0) / (edge1 - edge0), 0, 0, 1)
+  return t * t * (3 - 2 * t)
+}
+
 function conditions(current, now, location) {
   var symbol = current ? String(current.symbol || "") : ""
   var code = symbol.replace(/_(day|night|polartwilight)$/, "")
@@ -42,23 +47,33 @@ function conditions(current, now, location) {
   var intensity = code.indexOf("heavy") === 0 ? 0.85 : code.indexOf("light") === 0 ? 0.2 : 0.5
   var amount = bounded(current && current.precipitationOneHour, -1, 0, 100)
   if (wet && amount > 0) intensity = Math.max(0.12, Math.min(1, Math.sqrt(amount / 10)))
+  var hasCoords = location
+    && typeof location.latitude === "number" && isFinite(location.latitude) && Math.abs(location.latitude) <= 90
+    && typeof location.longitude === "number" && isFinite(location.longitude) && Math.abs(location.longitude) <= 180
   var sun = { elevation: symbol.endsWith("_night") ? -0.5 : symbol.endsWith("_polartwilight") ? -0.06 : 0.6, azimuth: Math.PI }
-  if (now instanceof Date && isFinite(now.getTime()) && location
-      && typeof location.latitude === "number" && isFinite(location.latitude) && Math.abs(location.latitude) <= 90
-      && typeof location.longitude === "number" && isFinite(location.longitude) && Math.abs(location.longitude) <= 180) {
+  if (now instanceof Date && isFinite(now.getTime()) && hasCoords) {
     sun = solarPosition(now, location.latitude, location.longitude)
+    // Keep day/night sky consistent with MET's 1-hour symbol around sunrise and sunset.
+    if (symbol.endsWith("_night")) sun = { elevation: Math.min(sun.elevation, -0.22), azimuth: sun.azimuth }
+    else if (symbol.endsWith("_day")) sun = { elevation: Math.max(sun.elevation, 0.03), azimuth: sun.azimuth }
   }
+  var available = !!current && known
+  var haze = code === "fog" ? 0.92 : wet ? 0.3 : 0.06
+  // Aurora Borealis / Australis: emerges from polar twilight into night where
+  // clouds and fog leave the upper sky open, strongest toward auroral latitudes.
+  var darkness = smoothstep(0.01, -0.13, sun.elevation)
+  var clearSky = (1 - smoothstep(0.18, 0.85, cover)) * (1 - smoothstep(0.30, 0.85, haze))
+  var absLat = hasCoords ? Math.abs(location.latitude) : 60
+  var geomagnetic = 0.35 + 0.65 * smoothstep(40, 68, absLat)
   return {
-    available: !!current && known,
+    available: available,
     cover: cover,
     rain: rain ? intensity : sleet ? intensity * 0.55 : 0,
     snow: snow ? intensity : sleet ? intensity * 0.45 : 0,
-    thunder: thunder ? 0.25 : 0,
+    thunder: thunder ? 1 : 0,
     wind: bounded(current && current.windSpeed, 2, 0, 30) / 30,
-    haze: code === "fog" ? 0.92 : wet ? 0.3 : 0.06,
-    high: [cover * 0.12, 0, 0],
-    mid: [wet ? cover * 0.2 : 0, 0, wet ? cover * 0.72 : 0],
-    low: [code === "fog" ? 0.8 : 0, wet ? 0 : cover * 0.65, wet ? 0 : cover * 0.55, thunder ? 0.55 : 0],
+    haze: haze,
+    aurora: available ? darkness * clearSky * geomagnetic : 0,
     sunElevation: sun.elevation,
     sunAzimuth: sun.azimuth
   }

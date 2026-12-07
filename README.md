@@ -41,8 +41,9 @@ IPC: `omarchy-shell foamy.weather open|close|toggle|edit|refresh` (`show` and
 
 The header shows the place, the temperature with the condition and today's
 range, and a strip with wind, humidity, the next hour's precipitation and the
-UV index, over an animated sky drawn from the current MET conditions (clouds
-drift with the wind; calm weather and fog still move slowly).
+UV index, over an animated sky drawn from the current MET conditions (aurora on
+clear nights, raindrops splashing along the readings strip, and clouds drifting
+with the wind; calm weather and fog still move slowly).
 
 When the location changes, the previous forecast stays visible, labelled with
 its own place, until the new one arrives. The animated sky runs only while the
@@ -253,7 +254,7 @@ kit/native/build-native.sh . --verify  # clean rebuild, byte-identical
 ```
 
 The animated sky's shaders are compiled: after changing `shaders/*.frag` or
-`*.vert`, run `scripts/build-atmosphere.sh` (needs Qt's `qsb`) and commit the
+`*.vert`, run `scripts/build-shaders.sh` (needs Qt's `qsb`) and commit the
 `.qsb` files.
 
 The tests (Python 3, Node, `openssl` and qemu-user for AArch64; development

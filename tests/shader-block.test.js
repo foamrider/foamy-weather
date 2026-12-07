@@ -10,5 +10,5 @@ const block = file => {
   assert.ok(match, `${file} has the uniform block`)
   return match[1].split("\n").map(line => line.replace(/\/\/.*$/, "").trim()).filter(Boolean)
 }
-assert.deepEqual(block("atmosphere.vert"), block("atmosphere.frag"))
+assert.deepEqual(block("sky.vert"), block("sky.frag"))
 console.log("Shader block tests passed (vertex and fragment uniform blocks match).")
