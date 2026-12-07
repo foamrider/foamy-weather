@@ -276,6 +276,14 @@ ShellRoot {
     shell.check(place !== null && place.text === "Bergen" && shell.inside(place, band), "the place leads the band: " + (place && place.text))
     shell.check(body.skyLocation && body.skyLocation.latitude === 60.39 && body.skyLocation.longitude === 5.32,
       "retained forecast keeps its own sky coordinates while Oslo loads: " + JSON.stringify(body.skyLocation))
+    var retainedReport = Weather.WeatherService.report
+    var arrivedReport = JSON.parse(JSON.stringify(retainedReport))
+    arrivedReport.query = "59.91,10.75"
+    arrivedReport.locationName = "Oslo"
+    Weather.WeatherService.report = arrivedReport
+    shell.check(body.skyLocation && body.skyLocation.latitude === 59.91 && body.skyLocation.longitude === 10.75,
+      "sky coordinates update reactively when Oslo forecast arrives: " + JSON.stringify(body.skyLocation))
+    Weather.WeatherService.report = retainedReport
     // (The body has no window here, so layouts are not polished: the
     // strip's place at the band's foot is checked in the preview renders.)
     var strip = shell.find(body, "weatherMetricStrip")

@@ -32,13 +32,7 @@ Item {
   readonly property bool ready: supported && conditions.available && sky.status !== ShaderEffect.Error
   readonly property bool drawable: ready && shown
   readonly property bool animating: drawable && animate
-  readonly property real textLuminance: {
-    var c = textColor
-    var r = c.r <= 0.04045 ? c.r / 12.92 : Math.pow((c.r + 0.055) / 1.055, 2.4)
-    var g = c.g <= 0.04045 ? c.g / 12.92 : Math.pow((c.g + 0.055) / 1.055, 2.4)
-    var b = c.b <= 0.04045 ? c.b / 12.92 : Math.pow((c.b + 0.055) / 1.055, 2.4)
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b
-  }
+  readonly property real textLuminance: FoamyPalette.contrastRatio(textColor, Qt.rgba(0, 0, 0, 1)) * 0.05 - 0.05
   // Linear luminance ceiling (dark themes) and floor (light themes) behind the
   // headline so `textColor` reads above 4.5:1 WCAG contrast on every sky.
   readonly property real calmCap: lightTheme ? 0 : Math.max(0.03, Math.min(0.115, (textLuminance + 0.05) / 4.85 - 0.05))

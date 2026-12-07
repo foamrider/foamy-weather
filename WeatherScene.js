@@ -43,14 +43,6 @@ function reportLocation(report, fallback) {
   return fallback || null
 }
 
-function controllerLocation(controller) {
-  return reportLocation(controller && controller.report, controller && controller.configuredLocationState)
-}
-
-function controllerConditions(current, controller, location) {
-  return conditions(current, controller && controller.now, location)
-}
-
 function conditions(current, now, location) {
   var symbol = current ? String(current.symbol || "") : ""
   var code = symbol.replace(/_(day|night|polartwilight)$/, "")
@@ -75,18 +67,18 @@ function conditions(current, now, location) {
   var hasCoords = location
     && typeof location.latitude === "number" && isFinite(location.latitude) && Math.abs(location.latitude) <= 90
     && typeof location.longitude === "number" && isFinite(location.longitude) && Math.abs(location.longitude) <= 180
-  var sun = { elevation: symbol.endsWith("_night") ? -0.5 : symbol.endsWith("_polartwilight") ? -0.06 : 0.6, azimuth: Math.PI }
+  var sunElevation = symbol.endsWith("_night") ? -0.5 : symbol.endsWith("_polartwilight") ? -0.06 : 0.6
   if (now instanceof Date && isFinite(now.getTime()) && hasCoords) {
-    sun = solarPosition(now, location.latitude, location.longitude)
+    sunElevation = solarPosition(now, location.latitude, location.longitude).elevation
     // Keep day/night sky consistent with MET's 1-hour symbol around sunrise and sunset.
-    if (symbol.endsWith("_night")) sun = { elevation: Math.min(sun.elevation, -0.22), azimuth: sun.azimuth }
-    else if (symbol.endsWith("_day")) sun = { elevation: Math.max(sun.elevation, 0.03), azimuth: sun.azimuth }
+    if (symbol.endsWith("_night")) sunElevation = Math.min(sunElevation, -0.22)
+    else if (symbol.endsWith("_day")) sunElevation = Math.max(sunElevation, 0.03)
   }
   var available = !!current && known
   var haze = code === "fog" ? 0.92 : wet ? 0.3 : 0.06
   // Aurora Borealis / Australis: emerges from polar twilight into night where
   // clouds and fog leave the upper sky open, strongest toward auroral latitudes.
-  var darkness = smoothstep(0.01, -0.13, sun.elevation)
+  var darkness = smoothstep(0.01, -0.13, sunElevation)
   var clearSky = (1 - smoothstep(0.18, 0.85, cover)) * (1 - smoothstep(0.30, 0.85, haze))
   var absLat = hasCoords ? Math.abs(location.latitude) : 60
   var geomagnetic = 0.35 + 0.65 * smoothstep(40, 68, absLat)
@@ -99,8 +91,7 @@ function conditions(current, now, location) {
     wind: bounded(current && current.windSpeed, 2, 0, 30) / 30,
     haze: haze,
     aurora: available ? darkness * clearSky * geomagnetic : 0,
-    sunElevation: sun.elevation,
-    sunAzimuth: sun.azimuth
+    sunElevation: sunElevation
   }
 }
 
@@ -133,8 +124,6 @@ function glare(skyBrightness, lightTheme) {
 if (typeof module !== "undefined") {
   module.exports = {
     conditions: conditions,
-    controllerConditions: controllerConditions,
-    controllerLocation: controllerLocation,
     solarPosition: solarPosition,
     reportLocation: reportLocation,
     drift: drift,

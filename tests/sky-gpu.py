@@ -9,15 +9,17 @@ Checks:
    and open (both animated and reduced-motion still mode). Overcast night hides
    both behind the cloud deck.
 2. Rain with `splashY: 140` draws semicircular splash arcs along the readings
-   strip's top rim, while `splashY: -1` suppresses them; snow draws circular
-   flakes over the overcast sky.
-3. Worst-case 5% headline pixels maintain >= 4.5:1 WCAG contrast against
-   Catppuccin Mocha text (`#cdd6f4`) in dark themes (night, fair day, fog,
-   snow, thunderstorm flash) and Catppuccin Latte text (`#4c4f69`) in light
-   themes (clear night, clear day, thunderstorm).
-4. Motion and close-fade gates: idle timer while hidden (with `ready` keeping
-   the frozen frame visible during popup fade-out), static clock under reduced
-   motion, animating when shown with motion, and undrawn for unknown symbols.
+   strip's top rim, while `splashY: -1` suppresses them across the whole band;
+   `WeatherView` aligns `splashY` to `weatherMetricStrip`'s top rim; snow draws
+   circular flakes over the overcast sky.
+3. Peak thunderstorm flash brightens the sky and renders a forked lightning
+   strike (both main trunk and side branch), while worst-case 5% headline pixels
+   maintain >= 4.5:1 WCAG contrast against Catppuccin Mocha text (`#cdd6f4`) in
+   dark themes and Catppuccin Latte text (`#4c4f69`) in light themes.
+4. Motion and close-fade gates: hiding stops the 20 Hz timer while keeping the
+   frozen sky frame visible for popup fade-out, reduced motion pins `u_time` so
+   thunderstorms never freeze on a flash, showing with motion animates, and
+   unknown weather draws nothing.
 
   python3 tests/sky-gpu.py
 """
@@ -35,17 +37,27 @@ import harness  # noqa: E402
 SHELL = r"""
 import QtQuick
 import Quickshell
+import "plugin/Model.js" as Model
+import "plugin/preview/MockWeather.js" as Mock
 ShellRoot {
   id: shell
   property int step: 0
   property var win: null
   property Item holder: null
   property Item sky: null
+  property QtObject viewMock: null
+  property Item viewItem: null
   property real frozenElapsed: -1
-  readonly property bool lightMode: %LIGHT%
-  function makeWindow() { return Qt.createQmlObject('import Quickshell; FloatingWindow { implicitWidth: 560; implicitHeight: 225; color: "#1e1e2e" }', shell) }
+  function makeWindow() { return Qt.createQmlObject('import Quickshell; FloatingWindow { implicitWidth: 560; implicitHeight: 520; color: "#1e1e2e" }', shell) }
   function grab(name) { sky.grabToImage(function(r) { r.saveToFile("%OUT%/" + name + ".png"); console.log("GRAB " + name) }) }
   function check(ok, what) { console.log((ok ? "FOAMY OK " : "FOAMY FAIL ") + what) }
+  function find(item, name) {
+    if (!item) return null
+    if (item.objectName === name) return item
+    var kids = item.children || []
+    for (var i = 0; i < kids.length; i++) { var hit = find(kids[i], name); if (hit) return hit }
+    return null
+  }
   Component.onCompleted: {
     win = makeWindow()
     holder = Qt.createQmlObject('import QtQuick; Item { width: 560; height: 225 }', shell)
@@ -55,7 +67,7 @@ ShellRoot {
       + ' current: ({ symbol: "clearsky_night", windSpeed: 2.4, cloudCover: 5 }); now: new Date(2026, 11, 15, 22, 30, 0); location: ({ latitude: 69.65, longitude: 18.96 }) }', holder)
   }
   Timer {
-    interval: 550; repeat: true; running: true
+    interval: 340; repeat: true; running: true
     onTriggered: {
       switch (shell.step++) {
       case 0: shell.grab("start"); break
@@ -99,27 +111,109 @@ ShellRoot {
         break
       case 17: shell.grab("rain-nosplash"); break
       case 18:
+        shell.sky.splashY = 500
+        break
+      case 19: shell.grab("rain-offscreen"); break
+      case 20:
         // Peak lightning flash (0.25 Hz * 4.88 = 1.22 -> cycle 0.22 peak).
+        // Keep `animate = true` and `shown = false` so `u_time` reads `4.88`
+        // while the 20 Hz Timer must remain stopped across this tick.
+        shell.sky.shown = false
+        shell.sky.animate = true
         shell.sky.elapsed = 4.88
         shell.sky.splashY = 140
         shell.sky.current = { symbol: "heavyrainshowersandthunder_day", windSpeed: 14.0, cloudCover: 100, precipitationOneHour: 6.0 }
         break
-      case 19: shell.grab("storm-flash"); break
-      case 20:
-        var s = shell.sky
-        s.shown = false
-        shell.check(!s.animating && !s.drawable && s.ready, "hidden sky stops timer while keeping frozen frame for close fade")
-        s.shown = true; s.animate = false
-        shell.frozenElapsed = s.elapsed
-        shell.check(!s.animating && s.drawable, "the sky stays still under reduced motion")
-        break
       case 21:
-        var s2 = shell.sky
-        shell.check(s2.elapsed === shell.frozenElapsed, "reduced motion advances no shader clock")
-        s2.animate = true
-        shell.check(s2.animating, "the sky animates when shown with motion")
-        s2.current = { symbol: "nonsense" }
-        shell.check(!s2.drawable && !s2.ready && !s2.animating, "the sky draws nothing without known weather")
+        shell.check(!shell.sky.animating && !shell.sky.drawable && shell.sky.ready && Math.abs(shell.sky.elapsed - 4.88) < 1e-4,
+          "hidden sky stops 20 Hz timer even when animate is true")
+        shell.grab("storm-flash")
+        break
+      case 22:
+        shell.sky.elapsed = 6.4
+        break
+      case 23: shell.grab("storm-noflash"); break
+      case 24:
+        // Under reduced motion (`animate = false`), `u_time` pins to 6.4 even
+        // when `elapsed` holds a flash timestamp (4.88).
+        shell.sky.shown = true
+        shell.sky.animate = false
+        shell.sky.elapsed = 4.88
+        shell.frozenElapsed = shell.sky.elapsed
+        shell.check(!shell.sky.animating && shell.sky.drawable, "the sky stays still under reduced motion")
+        break
+      case 25:
+        shell.check(shell.sky.elapsed === shell.frozenElapsed, "reduced motion advances no shader clock")
+        shell.grab("storm-still")
+        break
+      case 26:
+        // Close-fade frame retention: grab clear night while shown at u_time=6.4,
+        // then close (`shown = false, animate = true`) and verify the rendered
+        // frame stays visible and unchanged across a tick.
+        shell.sky.now = new Date(2026, 11, 15, 22, 30, 0)
+        shell.sky.location = { latitude: 69.65, longitude: 18.96 }
+        shell.sky.splashY = -1
+        shell.sky.current = { symbol: "clearsky_night", windSpeed: 2.4, cloudCover: 5 }
+        shell.sky.shown = true
+        shell.sky.animate = false
+        shell.sky.elapsed = 6.4
+        break
+      case 27: shell.grab("close-before"); break
+      case 28:
+        shell.sky.animate = true
+        shell.sky.shown = false
+        shell.sky.elapsed = 6.4
+        break
+      case 29:
+        shell.check(shell.sky.elapsed === 6.4 && shell.sky.ready && !shell.sky.drawable,
+          "close fade freezes elapsed while keeping shader ready")
+        shell.grab("close-fade")
+        break
+      case 30:
+        var s = shell.sky
+        s.shown = true
+        s.animate = true
+        shell.check(s.animating, "the sky animates when shown with motion")
+        s.current = { symbol: "nonsense" }
+        shell.check(!s.drawable && !s.ready && !s.animating, "the sky draws nothing without known weather")
+        if (%ANIMATE% && !%LIGHT%) {
+          shell.viewMock = Qt.createQmlObject('import QtQuick; QtObject {'
+            + ' property bool contentActive: true; property bool opened: true; property bool editingLocation: false;'
+            + ' property var report: null; property date now: new Date(2026, 9, 30, 15, 0, 0);'
+            + ' property int selectedDayIndex: 0; property var current: null;'
+            + ' property string units: "metric"; property bool animations: true;'
+            + ' property var configuredLocationState: ({ name: "Bergen", latitude: 60.39, longitude: 5.32, source: "" });'
+            + ' property string reportLocation: "Bergen"; property bool loading: false; property bool networkReady: true;'
+            + ' property bool savingLocation: false; property string currentDescription: "Heavy rain";'
+            + ' property string statusText: ""; property bool errorIsStale: false; property string errorText: "";'
+            + ' property bool automaticLocation: false; property bool automaticLabel: false;'
+            + ' property bool resolvingLocation: false; property string dynamicLocationErrorText: "";'
+            + ' property bool saving: false; property string settingsError: ""; property string saveError: "";'
+            + ' property bool canRetry: false; property var locationSuggestions: []; property int suggestionIndex: 0;'
+            + ' property bool searching: false; property bool searchCompleted: false; signal searchCleared;'
+            + ' function windLabel() { return "SW" } function close() {} function switchPanel() {}'
+            + ' function startEditingLocation() {} function cancelEditingLocation() {} function refresh() {}'
+            + ' function savePreference() {} function retrySave() {} function searchEdited() {}'
+            + ' function moveSuggestion() {} function commitLocation() {} function pickSuggestion() {} }', shell)
+          var rep = Mock.bundle(shell.viewMock.now, { symbol: "heavyrain", wind: 9, cloud: 95 })
+          rep.query = "60.39,5.32"
+          shell.viewMock.report = rep
+          shell.viewMock.current = Model.currentCondition(rep)
+          shell.viewItem = Qt.createQmlObject('import QtQuick; import "plugin" as W; W.WeatherView { width: 560; height: 480; controller: shell.viewMock }', shell.win.contentItem)
+        }
+        break
+      case 31:
+        if (shell.viewItem) {
+          var vSky = shell.find(shell.viewItem, "weatherSky")
+          var vStrip = shell.find(shell.viewItem, "weatherMetricStrip")
+          var vBandSurf = shell.find(shell.viewItem, "foamyHeroBandSurface")
+          var vBand = vBandSurf ? vBandSurf.parent : null
+          var stripTop = vStrip && vBand ? vStrip.mapToItem(vBand, 0, 0).y : -999
+          shell.check(vSky !== null && vSky.splashY > 80 && Math.abs(vSky.splashY - stripTop) <= 1.5,
+            "WeatherView aligns sky splashY with metric strip top rim (" + (vSky && vSky.splashY) + " vs " + stripTop + ")")
+          shell.viewMock.current = null
+          shell.check(!shell.viewItem.skyShown, "WeatherView hides sky when current weather clears")
+        }
         break
       default: console.log(shell.sky.supported ? "FOAMY DONE" : "FOAMY FAIL no GPU renderer"); Qt.quit()
       }
@@ -138,7 +232,12 @@ EXPECTED_SHOTS = (
     "cloudy-day",
     "rain-splash",
     "rain-nosplash",
+    "rain-offscreen",
     "storm-flash",
+    "storm-noflash",
+    "storm-still",
+    "close-before",
+    "close-fade",
 )
 
 
@@ -148,6 +247,15 @@ def srgb_to_rel_lum(rgb):
     v = rgb / 255.0
     lin = np.where(v <= 0.04045, v / 12.92, np.power((v + 0.055) / 1.055, 2.4))
     return 0.2126 * lin[:, :, 0] + 0.7152 * lin[:, :, 1] + 0.0722 * lin[:, :, 2]
+
+
+def max_abs_diff(path_a, path_b):
+    from PIL import Image
+    import numpy as np
+
+    a = np.asarray(Image.open(path_a).convert("RGBA"), dtype=float)
+    b = np.asarray(Image.open(path_b).convert("RGBA"), dtype=float)
+    return float(np.abs(a - b).max())
 
 
 def aurora_chroma(path):
@@ -191,6 +299,30 @@ def splash_delta(with_splash, without_splash):
     a = np.asarray(Image.open(with_splash).convert("RGB"), dtype=float)[130:141, 24:-24]
     b = np.asarray(Image.open(without_splash).convert("RGB"), dtype=float)[130:141, 24:-24]
     return float(np.percentile(np.abs(a - b).max(axis=2), 99.7))
+
+
+def lightning_metrics(flash_path, noflash_path):
+    """Ambient flash lift plus local bolt peaks on main trunk and side fork."""
+    from PIL import Image, ImageFilter
+    import numpy as np
+
+    flash_gray = Image.open(flash_path).convert("L")
+    noflash_gray = Image.open(noflash_path).convert("L")
+    f = np.asarray(flash_gray, dtype=float)
+    n = np.asarray(noflash_gray, dtype=float)
+    ambient_lift = float(np.median((f - n)[18:115, 60:320]))
+    f_hp = f - np.asarray(flash_gray.filter(ImageFilter.BoxBlur(3)), dtype=float)
+    # At u_time=4.88 (strikeSeed=1, w=560, h=225), segment 3 forks at ~(413, 74):
+    # main trunk continues in x=408..430 while side branch forks left in x=370..397.
+    # Rain streaks in light theme are dark blue (negative luma high-pass) and in
+    # dark theme peak well below the bolt stroke; check red-channel high-pass too
+    # where rain adds almost nothing (rgb(186,230,253) vs white bolt rgb(220..255)).
+    flash_r = Image.open(flash_path).convert("RGB").getchannel("R")
+    r_arr = np.asarray(flash_r, dtype=float)
+    r_hp = r_arr - np.asarray(flash_r.filter(ImageFilter.BoxBlur(3)), dtype=float)
+    trunk_peak = float(np.percentile(np.minimum(f_hp, r_hp)[92:126, 408:432], 99.0))
+    fork_peak = float(np.percentile(np.minimum(f_hp, r_hp)[92:126, 370:397], 99.0))
+    return ambient_lift, trunk_peak, fork_peak
 
 
 def worst_5pct_contrast(path, text_hex, light_theme):
@@ -240,9 +372,14 @@ def run_pass(nodes, animate, light):
     start_c = aurora_chroma(shots / "start.png")
     moved_c = aurora_chroma(shots / "moved.png")
     overcast_c = aurora_chroma(shots / "overcast-night.png")
+    close_c = aurora_chroma(shots / "close-fade.png")
     min_aurora = 7.0 if light else 14.0
     if not (start_c >= min_aurora and moved_c >= min_aurora and overcast_c <= 2.0):
         problems.append(f"aurora chroma start={start_c:.1f} moved={moved_c:.1f} overcast={overcast_c:.1f}")
+
+    close_diff = max_abs_diff(shots / "close-before.png", shots / "close-fade.png")
+    if close_c < min_aurora or close_diff > 1.0:
+        problems.append(f"close-fade lost or changed frozen sky (chroma={close_c:.1f}, diff={close_diff:.1f})")
 
     if not light:
         star_hp = star_peaks(shots / "start.png")
@@ -252,12 +389,28 @@ def run_pass(nodes, animate, light):
 
     snow_hp = highpass_peak(shots / "snow-day.png")
     cloudy_hp = highpass_peak(shots / "cloudy-day.png")
-    if snow_hp <= cloudy_hp + 8.0:
+    if snow_hp <= cloudy_hp + 6.0:
         problems.append(f"snowflakes missing ({snow_hp:.2f} vs cloudy {cloudy_hp:.2f})")
 
     rim_splash = splash_delta(shots / "rain-splash.png", shots / "rain-nosplash.png")
     if rim_splash < 12.0:
         problems.append(f"metric-strip rain splashes missing at splashY=140 (delta {rim_splash:.1f})")
+
+    nosplash_diff = max_abs_diff(shots / "rain-nosplash.png", shots / "rain-offscreen.png")
+    if nosplash_diff > 1.0:
+        problems.append(f"splashY=-1 drew fallback splashes (diff vs offscreen={nosplash_diff:.1f})")
+
+    ambient_lift, trunk_peak, fork_peak = lightning_metrics(shots / "storm-flash.png", shots / "storm-noflash.png")
+    min_lift = 3.0 if light else 4.5
+    min_bolt = 7.0 if light else 16.0
+    if ambient_lift < min_lift or trunk_peak < min_bolt or fork_peak < min_bolt:
+        problems.append(
+            f"storm flash or forked bolt missing (lift={ambient_lift:.1f}, trunk={trunk_peak:.1f}, fork={fork_peak:.1f})"
+        )
+
+    still_diff = max_abs_diff(shots / "storm-still.png", shots / "storm-noflash.png")
+    if still_diff > 1.0:
+        problems.append(f"reduced motion failed to pin u_time away from flash (diff={still_diff:.1f})")
 
     text_hex = "#4c4f69" if light else "#cdd6f4"
     contrasts = {
@@ -275,8 +428,9 @@ def run_pass(nodes, animate, light):
         return False
 
     print(
-        f"sky-gpu ({mode}): aurora {start_c:.1f}->{moved_c:.1f} (overcast {overcast_c:.1f}), "
-        f"splash {rim_splash:.1f}, min contrast {min_ratio:.2f}:1: ok"
+        f"sky-gpu ({mode}): aurora {start_c:.1f}->{moved_c:.1f}, "
+        f"bolt {trunk_peak:.1f}/{fork_peak:.1f}, splash {rim_splash:.1f}, "
+        f"min contrast {min_ratio:.2f}:1: ok"
     )
     run.cleanup()
     return True

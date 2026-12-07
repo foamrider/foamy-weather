@@ -55,8 +55,8 @@ PanelKeyCatcher {
   // The sky shader needs a GPU renderer (known once the popup window exists)
   // and weather to show. Follow the displayed report's coordinates while a
   // location change is still loading.
-  readonly property var skyLocation: Scene.controllerLocation(c)
-  readonly property var skyConditions: Scene.controllerConditions(current, c, skyLocation)
+  readonly property var skyLocation: Scene.reportLocation(c.report, c.configuredLocationState)
+  readonly property var skyConditions: Scene.conditions(current, c.now, skyLocation)
   readonly property bool skyAvailable: c.animations && GraphicsInfo.api !== GraphicsInfo.Software && GraphicsInfo.api !== GraphicsInfo.Unknown && skyConditions.available
   // 0 (night) … 1 (bright overcast, fog, snow by day); see Scene.brightness.
   readonly property real skyBrightness: Scene.brightness(skyConditions)
@@ -172,6 +172,7 @@ PanelKeyCatcher {
   Component {
     id: skyComponent
     WeatherBackground {
+      objectName: "weatherSky"
       anchors.fill: parent
       current: view.current
       now: view.c.now

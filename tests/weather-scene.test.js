@@ -61,7 +61,7 @@ for (const point of points) {
     const c = Scene.conditions(point, when, place)
     const name = inspect(point, { maxStringLength: 20, breakLength: Infinity }) + " with " + placeName
     for (const key of ["cover", "rain", "snow", "thunder", "wind", "haze", "aurora"]) unit(c[key], name + ": " + key)
-    assert.ok(Number.isFinite(c.sunElevation) && Number.isFinite(c.sunAzimuth), name + ": sun")
+    assert.ok(Number.isFinite(c.sunElevation) && !("sunAzimuth" in c), name + ": sun")
     const light = Scene.brightness(c)
     unit(light, name + ": brightness")
     unit(Scene.glare(light, false), name + ": dark theme glare")

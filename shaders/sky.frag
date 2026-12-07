@@ -237,26 +237,6 @@ void main() {
         }
     }
 
-    // ── Distant forked lightning bolt during flash peak ──
-    if (flash > 0.45 && px.y <= h * 0.68) {
-        float strikeSeed = floor(u_time * 0.25);
-        vec2 prev = vec2(w * 0.74, 0.0);
-        float boltMask = 0.0;
-        for (int s = 1; s <= 6; ++s) {
-            float fs = float(s);
-            vec2 next = vec2(
-                prev.x + sin(fs * 3.7 + strikeSeed * 5.3) * 10.0 * wScale,
-                (fs / 6.0) * h * 0.66
-            );
-            float segD = distToSegment(px, prev, next);
-            boltMask = max(boltMask, 1.0 - smoothstep(0.25 * scale, 1.55 * scale, segD));
-            prev = next;
-        }
-        if (boltMask > 0.001) {
-            col = mix(col, rgb(235.0, 244.0, 255.0), clamp(boltMask * flash * 0.75, 0.0, 1.0));
-        }
-    }
-
     // ── Drifting mist & fog bands ──
     if (u_haze > 0.50) {
         vec3 fogCol = light ? rgb(255.0, 255.0, 255.0) : rgb(200.0, 214.0, 232.0);
@@ -312,12 +292,48 @@ void main() {
     }
     col = clamp(toSrgb(lin), 0.0, 1.0);
 
-    // ── Crisp foreground rain streaks, strip-rim splashes & snowflakes ──
+    // ── Distant forked lightning, rain streaks, strip-rim splashes & snowflakes ──
+    // Soften foreground particle opacity right behind the centered headline text
+    // while keeping full intensity across the flanks and readings strip rim.
+    vec2 textPocket = (vec2(px.x / w, yNorm) - vec2(0.50, 0.36)) * vec2(2.7, 3.9);
+    float particleClear = 1.0 - 0.70 * exp(-dot(textPocket, textPocket));
+
+    if (flash > 0.45 && px.y <= h * 0.68) {
+        float strikeSeed = floor(u_time * 0.25);
+        vec2 prev = vec2(w * 0.74, 0.0);
+        vec2 forkRoot = prev;
+        float boltMask = 0.0;
+        for (int s = 1; s <= 6; ++s) {
+            float fs = float(s);
+            vec2 next = vec2(
+                prev.x + sin(fs * 3.7 + strikeSeed * 5.3) * 10.0 * wScale,
+                (fs / 6.0) * h * 0.66
+            );
+            float segD = distToSegment(px, prev, next);
+            boltMask = max(boltMask, 1.0 - smoothstep(0.25 * scale, 1.55 * scale, segD));
+            if (s == 3) {
+                forkRoot = next;
+            }
+            prev = next;
+        }
+        // Fork to the side opposite segment 4 so both branches separate clearly.
+        float forkDir = sin(4.0 * 3.7 + strikeSeed * 5.3) >= 0.0 ? -1.0 : 1.0;
+        vec2 forkMid = forkRoot + vec2(forkDir * 16.0 * wScale, h * 0.11);
+        vec2 forkTip = forkMid + vec2(forkDir * (14.0 + 4.0 * sin(strikeSeed * 7.1)) * wScale, h * 0.12);
+        float forkD = min(distToSegment(px, forkRoot, forkMid), distToSegment(px, forkMid, forkTip));
+        boltMask = max(boltMask, 0.85 * (1.0 - smoothstep(0.20 * scale, 1.30 * scale, forkD)));
+        if (boltMask > 0.001) {
+            vec3 boltCol = light ? rgb(255.0, 255.0, 255.0) : rgb(220.0, 236.0, 255.0);
+            float boltAlpha = (light ? 0.85 : 0.52) * particleClear;
+            col = mix(col, boltCol, clamp(boltMask * flash * boltAlpha, 0.0, 1.0));
+        }
+    }
+
     if (u_rain > 0.05) {
         float dropCount = floor(38.0 * u_rain);
         float slant = 0.12 + u_wind * 0.42;
         vec3 rainCol = light ? rgb(2.0, 132.0, 199.0) : rgb(186.0, 230.0, 253.0);
-        float rainAlpha = light ? 0.34 : 0.34;
+        float rainAlpha = 0.34 * particleClear;
         float margin = 20.0 * wScale;
         float span = w + 2.0 * margin;
         float streakLen = (9.0 + 8.0 * u_rain) * (h / 210.0);
@@ -384,7 +400,7 @@ void main() {
             float d = length(px - vec2(fx, fy));
             if (d < r + 1.0) {
                 float dotMask = 1.0 - smoothstep(max(0.0, r - 0.55), r + 0.65, d);
-                float a = light ? (0.22 + depth * 0.28) : (0.35 + depth * 0.48);
+                float a = (light ? (0.22 + depth * 0.28) : (0.35 + depth * 0.48)) * particleClear;
                 col = mix(col, snowCol, clamp(dotMask * a, 0.0, 1.0));
             }
         }
