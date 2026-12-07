@@ -10,8 +10,9 @@ layout(std140, binding = 0) uniform buf {
     float qt_Opacity;
     float u_time;
     vec2 u_res;
-    vec2 u_sun;
     vec2 u_splash;
+    vec2 u_calm;
+    float u_sunEl;
     float u_cover;
     float u_rain;
     float u_snow;
@@ -19,8 +20,8 @@ layout(std140, binding = 0) uniform buf {
     float u_wind;
     float u_haze;
     float u_aurora;
-    float u_windOff;
     vec4 u_surface;
+    float u_windOff;
     float u_cornerRadius;
 };
 

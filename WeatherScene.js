@@ -26,6 +26,31 @@ function smoothstep(edge0, edge1, value) {
   return t * t * (3 - 2 * t)
 }
 
+// Coordinates of the displayed report while a location change is still loading,
+// falling back to the configured location once current or when unset.
+function reportLocation(report, fallback) {
+  if (report && typeof report.query === "string") {
+    var parts = report.query.split(",")
+    if (parts.length === 2) {
+      var lat = Number(parts[0])
+      var lon = Number(parts[1])
+      if (parts[0].trim() !== "" && parts[1].trim() !== ""
+          && isFinite(lat) && Math.abs(lat) <= 90 && isFinite(lon) && Math.abs(lon) <= 180) {
+        return { latitude: lat, longitude: lon }
+      }
+    }
+  }
+  return fallback || null
+}
+
+function controllerLocation(controller) {
+  return reportLocation(controller && controller.report, controller && controller.configuredLocationState)
+}
+
+function controllerConditions(current, controller, location) {
+  return conditions(current, controller && controller.now, location)
+}
+
 function conditions(current, now, location) {
   var symbol = current ? String(current.symbol || "") : ""
   var code = symbol.replace(/_(day|night|polartwilight)$/, "")
@@ -79,19 +104,16 @@ function conditions(current, now, location) {
   }
 }
 
-// Sky drift per second for `wind` (0..1, conditions().wind): the cloud
-// layers' offset and the clouds' evolution. Both follow the wind, with a floor
-// (about a light breeze) so calm weather and fog still visibly move; strong
-// wind keeps its old pace.
+// Cloud drift per second for `wind` (0..1, conditions().wind). Follows the
+// wind with a light-breeze floor so calm weather still visibly moves.
 function drift(wind) {
   var w = bounded(wind, 0, 0, 1)
-  return { offset: Math.max(0.03, 0.006 + w * 0.22), evolution: Math.max(0.12, 0.07 + w * 0.09) }
+  return { offset: Math.max(0.03, 0.006 + w * 0.22) }
 }
 
 // How bright the drawn sky is, 0 (night) … 1 (overcast, fog or snow by
-// day), for the veil and surfaces that keep text readable over it. Daylight
-// follows the sun's elevation; a clear day sky is a mid blue, cloud, haze
-// and snow whiten it.
+// day), for surfaces that keep text readable over it. Daylight follows the
+// sun's elevation; cloud, haze and snow whiten it.
 function brightness(c) {
   if (!c || !c.available) return 0
   var t = Math.max(0, Math.min(1, (bounded(c.sunElevation, 0, -2, 2) + 0.12) / 0.32))
@@ -100,12 +122,23 @@ function brightness(c) {
   return day * (0.55 + 0.45 * white)
 }
 
-// How much the sky competes with the text, 0 … 1: a dark theme's light text
-// against bright skies; a light theme's dark text against nearly every sky
-// (even fog, snow and overcast are drawn mid grey), most at night.
+// How much the sky competes with text on the readings strip, 0 … 1: a dark
+// theme's light text competes with bright daylight skies; a light theme's dark
+// text competes most when the unlifted scene is dark.
 function glare(skyBrightness, lightTheme) {
   var b = bounded(skyBrightness, 0, 0, 1)
   return lightTheme ? 1 - 0.3 * b : b
 }
 
-if (typeof module !== "undefined") module.exports = { conditions: conditions, solarPosition: solarPosition, drift: drift, brightness: brightness, glare: glare }
+if (typeof module !== "undefined") {
+  module.exports = {
+    conditions: conditions,
+    controllerConditions: controllerConditions,
+    controllerLocation: controllerLocation,
+    solarPosition: solarPosition,
+    reportLocation: reportLocation,
+    drift: drift,
+    brightness: brightness,
+    glare: glare
+  }
+}

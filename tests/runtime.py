@@ -274,6 +274,8 @@ ShellRoot {
       "Settings keeps the kit's tone without the sky")
     var place = shell.find(body, "weatherPlace")
     shell.check(place !== null && place.text === "Bergen" && shell.inside(place, band), "the place leads the band: " + (place && place.text))
+    shell.check(body.skyLocation && body.skyLocation.latitude === 60.39 && body.skyLocation.longitude === 5.32,
+      "retained forecast keeps its own sky coordinates while Oslo loads: " + JSON.stringify(body.skyLocation))
     // (The body has no window here, so layouts are not polished: the
     // strip's place at the band's foot is checked in the preview renders.)
     var strip = shell.find(body, "weatherMetricStrip")

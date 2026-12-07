@@ -1,11 +1,12 @@
 #version 440
 // Aurora & Celestial header sky shader for Foamy Weather.
 // Direct GPU implementation of the Aurora & Celestial canvas scene:
-// clean solar/twilight/midnight sky gradients, 34 twinkling stars, dual
+// solar/twilight/midnight sky gradients, 34 twinkling stars, dual
 // emerald-and-violet Aurora Borealis ribbon waves, soft radial volumetric
 // cloud puffs, distant forked lightning, drifting mist bands, multi-depth
-// vector snow dots, slanted rain threads, and semicircular splash ripples
-// dancing along the top rim of the frosted readings strip.
+// vector snow dots, slanted rain threads, semicircular splash ripples along
+// the top rim of the frosted readings strip, and theme-aware headline
+// luminance bounds for >= 4.5:1 WCAG text contrast.
 layout(location = 0) in vec2 qt_TexCoord0;
 layout(location = 0) out vec4 fragColor;
 
@@ -14,8 +15,9 @@ layout(std140, binding = 0) uniform buf {
     float qt_Opacity;
     float u_time;
     vec2 u_res;
-    vec2 u_sun;
     vec2 u_splash;
+    vec2 u_calm;
+    float u_sunEl;
     float u_cover;
     float u_rain;
     float u_snow;
@@ -23,13 +25,25 @@ layout(std140, binding = 0) uniform buf {
     float u_wind;
     float u_haze;
     float u_aurora;
-    float u_windOff;
     vec4 u_surface;
+    float u_windOff;
     float u_cornerRadius;
 };
 
+const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+
 vec3 rgb(float r, float g, float b) {
     return vec3(r, g, b) / 255.0;
+}
+
+vec3 toLinear(vec3 c) {
+    c = max(c, 0.0);
+    return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
+}
+
+vec3 toSrgb(vec3 c) {
+    c = max(c, 0.0);
+    return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
 }
 
 float hash(float n) {
@@ -43,7 +57,7 @@ float distToSegment(vec2 p, vec2 a, vec2 b) {
     return length(p - (a + ab * h));
 }
 
-// WCAG-safe thunderstorm flash (< 0.3 Hz, 1024 exact cycles per 4096 s wrap).
+// WCAG-safe thunderstorm flash (0.25 Hz: 1024 exact cycles per 4096 s wrap).
 float lightningFlash(float thunder, float t) {
     if (thunder <= 0.001) {
         return 0.0;
@@ -82,7 +96,7 @@ void main() {
     float wScale = max(0.75, w / 460.0);
 
     // ── Sky palette from solar elevation, cover, precipitation & theme ──
-    float sunEl = clamp(u_sun.x, -1.570796, 1.570796);
+    float sunEl = clamp(u_sunEl, -1.570796, 1.570796);
     float night = sunEl < -0.10 ? 1.0 : (sunEl < 0.08 ? (0.08 - sunEl) / 0.18 : 0.0);
     float overcast = clamp(max(u_haze, max(u_snow, max(u_rain, (u_cover - 0.55) * 1.8))), 0.0, 1.0);
     float sunset = max(0.0, 1.0 - abs(sunEl - 0.03) / 0.18) * (1.0 - overcast);
@@ -118,7 +132,6 @@ void main() {
         hor = mix(hor, rgb(142.0, 152.0, 168.0), whiteout);
     }
 
-    // Calm readability roll-off matching the preview palette.
     if (!light) {
         top = mix(top, rgb(20.0, 24.0, 38.0), 0.34);
         mid = mix(mid, rgb(24.0, 29.0, 45.0), 0.30);
@@ -148,11 +161,10 @@ void main() {
                 float d = length(px - sPos);
                 if (d < sr + 1.0) {
                     float twinkle = max(0.0, 0.30 + 0.70 * sin(u_time * 2.5 + fi * 2.1));
-                    // Keep individual bright star dots subtle directly behind the centered reading.
                     vec2 readBox = (vec2(px.x / w, yNorm) - vec2(0.52, 0.42)) * vec2(3.6, 5.2);
                     float textClear = 1.0 - 0.65 * exp(-dot(readBox, readBox));
                     float a = twinkle * starClear * (light ? 0.35 : 0.85) * nightGate * textClear;
-                    float mask = smoothstep(sr + 0.65, max(0.0, sr - 0.55), d);
+                    float mask = 1.0 - smoothstep(max(0.0, sr - 0.55), sr + 0.65, d);
                     col = mix(col, starCol, clamp(a * mask, 0.0, 1.0));
                 }
             }
@@ -160,11 +172,13 @@ void main() {
 
         if (u_aurora > 0.005) {
             float hMax = h * 0.92;
-            float maxAlpha = (light ? 0.32 : 0.58) * u_aurora * nightGate;
+            float maxAlpha = (light ? 0.24 : 0.58) * u_aurora * nightGate;
             float nx = px.x / w;
             for (int band = 0; band < 2; ++band) {
                 float fb = float(band);
-                vec3 bandCol = band == 0 ? rgb(52.0, 211.0, 153.0) : rgb(139.0, 92.0, 246.0);
+                vec3 bandCol = light
+                    ? (band == 0 ? rgb(16.0, 175.0, 122.0) : rgb(124.0, 68.0, 232.0))
+                    : (band == 0 ? rgb(52.0, 211.0, 153.0) : rgb(139.0, 92.0, 246.0));
                 float wave = (sin(nx * 5.2 + u_time * (0.55 + fb * 0.20) + fb * 1.7) * 14.0
                             + sin(nx * 11.0 - u_time * 0.80) * 6.0) * scale;
                 float curtainTop = hMax * (0.14 + fb * 0.08) + wave;
@@ -172,7 +186,6 @@ void main() {
                 float u = (px.y - curtainTop) / curtainLen;
                 if (u > 0.0 && u < 1.0) {
                     float vertGrad = u < 0.35 ? (u / 0.35) : ((1.0 - u) / 0.65);
-                    // Subtle vertical curtain-ray shimmer matching the canvas ribbon bars.
                     float rays = 0.88 + 0.12 * sin(nx * 84.0 + u_time * 0.65 + fb * 2.1);
                     float intensity = (0.45 + 0.55 * sin(nx * 9.0 + u_time * 1.10 + fb)) * maxAlpha * rays;
                     col = mix(col, bandCol, clamp(vertGrad * max(0.0, intensity), 0.0, 1.0));
@@ -236,7 +249,7 @@ void main() {
                 (fs / 6.0) * h * 0.66
             );
             float segD = distToSegment(px, prev, next);
-            boltMask = max(boltMask, smoothstep(1.55 * scale, 0.25 * scale, segD));
+            boltMask = max(boltMask, 1.0 - smoothstep(0.25 * scale, 1.55 * scale, segD));
             prev = next;
         }
         if (boltMask > 0.001) {
@@ -260,12 +273,51 @@ void main() {
         }
     }
 
-    // ── Crisp vector rain streaks & metric-strip splash ripples ──
+    // ── Headline text readability bounds on continuous sky/cloud/fog layers ──
+    // Dark themes (`u_calm.x > 0`): identity below 52% of the luminance cap so
+    // dark-night stars and aurora stay untouched, smoothly rolling bright day
+    // clouds, fog, sun, and lightning highlights under `u_calm.x` behind the
+    // headline while relaxing below the readings strip rim (`yNorm > 0.56`).
+    // Light themes (`u_calm.y > 0`): lift dark night and storm layers above
+    // `u_calm.y` while preserving pastel aurora and cloud chroma.
+    float headZone = 1.0 - smoothstep(0.56, 0.70, yNorm);
+    vec3 lin = toLinear(col);
+    if (!light && u_calm.x > 0.001) {
+        float localCap = u_calm.x * mix(2.2, 1.0, headZone);
+        float knee = 0.52 * localCap;
+        float lum = dot(lin, LUMA);
+        if (lum > knee) {
+            float span = max(localCap - knee, 1e-4);
+            float hi = lum - knee;
+            float rolled = knee + span * (hi / (span + hi));
+            lin *= rolled / max(lum, 1e-5);
+            lin = max(mix(vec3(rolled), lin, 1.12), vec3(0.0));
+            float newLum = dot(lin, LUMA);
+            if (newLum > localCap) {
+                lin *= localCap / max(newLum, 1e-5);
+            }
+        }
+    } else if (light && u_calm.y > 0.001) {
+        float floorL = u_calm.y * mix(0.88, 1.0, headZone);
+        float lum = dot(lin, LUMA);
+        if (lum < floorL) {
+            // Lift luminance to floorL while keeping saturated pastel chroma.
+            vec3 chroma = lin - vec3(lum);
+            lin = clamp(vec3(floorL) + chroma * 1.45, 0.0, 1.0);
+            float liftedLum = dot(lin, LUMA);
+            if (liftedLum < floorL) {
+                lin = mix(lin, vec3(1.0), (floorL - liftedLum) / max(1.0 - liftedLum, 1e-4));
+            }
+        }
+    }
+    col = clamp(toSrgb(lin), 0.0, 1.0);
+
+    // ── Crisp foreground rain streaks, strip-rim splashes & snowflakes ──
     if (u_rain > 0.05) {
         float dropCount = floor(38.0 * u_rain);
         float slant = 0.12 + u_wind * 0.42;
         vec3 rainCol = light ? rgb(2.0, 132.0, 199.0) : rgb(186.0, 230.0, 253.0);
-        float rainAlpha = light ? 0.36 : 0.34;
+        float rainAlpha = light ? 0.34 : 0.34;
         float margin = 20.0 * wScale;
         float span = w + 2.0 * margin;
         float streakLen = (9.0 + 8.0 * u_rain) * (h / 210.0);
@@ -283,14 +335,15 @@ void main() {
             vec2 p1 = vec2(x0 + streakLen * slant, y0 + streakLen);
             if (abs(px.y - (y0 + streakLen * 0.5)) < streakLen + 2.0) {
                 float d = distToSegment(px, p0, p1);
-                lineMask = max(lineMask, smoothstep(1.15 * scale, 0.20 * scale, d));
+                lineMask = max(lineMask, 1.0 - smoothstep(0.20 * scale, 1.15 * scale, d));
             }
         }
         col = mix(col, rainCol, clamp(lineMask * rainAlpha, 0.0, 1.0));
 
-        // Semicircular splash arcs right along the top edge of weatherMetricStrip.
-        float stripY = u_splash.x > 0.0 ? u_splash.x : h * 0.68;
-        if (px.y <= stripY + 1.0 && px.y >= stripY - 10.0 * scale) {
+        // Semicircular splash arcs right along the top edge of weatherMetricStrip
+        // when the strip is visible (`u_splash.x > 0`).
+        if (u_splash.x > 0.0 && px.y <= u_splash.x + 1.0 && px.y >= u_splash.x - 10.0 * scale) {
+            float stripY = u_splash.x;
             vec3 splashCol = light ? rgb(2.0, 132.0, 199.0) : rgb(224.0, 242.0, 254.0);
             float baseSplashA = light ? 0.45 : 0.48;
             float inset = max(u_splash.y, 16.0);
@@ -304,8 +357,8 @@ void main() {
                     float sx = inset + (0.04 + 0.92 * hash(fi * 37.1)) * innerW;
                     float rad = (1.5 + k * 5.5) * scale;
                     float ringD = abs(length(px - vec2(sx, stripY)) - rad);
-                    float arc = smoothstep(1.10 * scale, 0.15 * scale, ringD)
-                              * smoothstep(stripY + 0.5, stripY - 0.5, px.y);
+                    float arc = (1.0 - smoothstep(0.15 * scale, 1.10 * scale, ringD))
+                              * (1.0 - smoothstep(stripY - 0.5, stripY + 0.5, px.y));
                     float a = (1.0 - k) * u_rain * baseSplashA;
                     col = mix(col, splashCol, clamp(arc * a, 0.0, 1.0));
                 }
@@ -330,8 +383,8 @@ void main() {
             float r = (1.1 + depth * 2.6) * max(0.75, w / 430.0);
             float d = length(px - vec2(fx, fy));
             if (d < r + 1.0) {
-                float dotMask = smoothstep(r + 0.65, max(0.0, r - 0.55), d);
-                float a = light ? (0.25 + depth * 0.35) : (0.35 + depth * 0.48);
+                float dotMask = 1.0 - smoothstep(max(0.0, r - 0.55), r + 0.65, d);
+                float a = light ? (0.22 + depth * 0.28) : (0.35 + depth * 0.48);
                 col = mix(col, snowCol, clamp(dotMask * a, 0.0, 1.0));
             }
         }
