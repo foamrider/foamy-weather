@@ -30,12 +30,9 @@ WeatherConditionIcon.qml: missing-property: Member "text" not found on type "QOb
 WeatherService.qml: block-scope-var-declaration: var declaration in block scope is hoisted to function scope | var response = JSON.parse(raw || "{}")
 WeatherService.qml: import: Type WeatherService not declared as singleton in qmldir but using pragma Singleton
 WeatherService.qml: missing-property: Member "generation" not found on type "Process" | onStreamFinished: root.finishLocation(text, root.locationProc.generation)
-WeatherService.qml: missing-property: Member "generation" not found on type "Process" | onStreamFinished: root.finishWeather(text, root.weatherProc.generation, root.weatherProc.query, root.weatherProc.locationName)
 WeatherService.qml: missing-property: Member "generation" not found on type WeatherService::locationProc with type Process | locationProc.generation = locationGeneration
 WeatherService.qml: missing-property: Member "generation" not found on type WeatherService::weatherProc with type Process | weatherProc.generation = weatherGeneration
-WeatherService.qml: missing-property: Member "locationName" not found on type "Process" | onStreamFinished: root.finishWeather(text, root.weatherProc.generation, root.weatherProc.query, root.weatherProc.locationName)
 WeatherService.qml: missing-property: Member "locationName" not found on type WeatherService::weatherProc with type Process | weatherProc.locationName = configuredLocation
-WeatherService.qml: missing-property: Member "query" not found on type "Process" | onStreamFinished: root.finishWeather(text, root.weatherProc.generation, root.weatherProc.query, root.weatherProc.locationName)
 WeatherService.qml: missing-property: Member "query" not found on type WeatherService::weatherProc with type Process | weatherProc.query = coordinateQuery
 WeatherService.qml: missing-property: Member "requestInput" not found on type WeatherService::weatherProc with type Process | weatherProc.requestInput = String(configuredLocationState.latitude) + "\n" + String(configuredLocationState.longitude) + "\n"
 WeatherView.qml: block-scope-var-declaration: var declaration in block scope is hoisted to function scope | for (var i = 0; i < displayHours.length; i++) {
@@ -79,7 +76,7 @@ WeatherView.qml: missing-property: Member "networkReady" not found on type "QObj
 WeatherView.qml: missing-property: Member "now" not found on type "QObject" | now: view.c.now
 WeatherView.qml: missing-property: Member "now" not found on type "QObject" | readonly property string updatedText: c.report && c.report.fetchedAt ? Preferences.age(c.report.fetchedAt, c.now, FoamyI18n.t, FoamyI18n.tn) : ""
 WeatherView.qml: missing-property: Member "now" not found on type "QObject" | readonly property var forecastDays: c.contentActive && !c.editingLocation ? Model.forecastDays(c.report, c.now) : []
-WeatherView.qml: missing-property: Member "now" not found on type "QObject" | readonly property var skyConditions: Scene.conditions(current, c.now, skyLocation)
+WeatherView.qml: missing-property: Member "now" not found on type "QObject" | readonly property var skyConditions: Scene.conditions(current, c.now, skyLocation, aurora)
 WeatherView.qml: missing-property: Member "opened" not found on type "QObject" | if (!view.c.opened)
 WeatherView.qml: missing-property: Member "opened" not found on type "QObject" | refreshing: view.c.opened && view.c.loading
 WeatherView.qml: missing-property: Member "opened" not found on type "QObject" | shown: view.c.opened && !view.c.editingLocation && band.y + band.height > weatherScroll.contentY
@@ -119,4 +116,3 @@ WeatherView.qml: unqualified: Unqualified access | text: modelData.time
 WeatherView.qml: unqualified: Unqualified access | text: modelData.value
 WeatherView.qml: unqualified: Unqualified access | text: view.precipitation(modelData.precipitation)
 WeatherView.qml: unqualified: Unqualified access | text: view.temperature(modelData.temperature)
-preview/Preview.qml: unqualified: Unqualified access | controller: mock

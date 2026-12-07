@@ -8,6 +8,7 @@ import "kit/FoamyNative.js" as FoamyNative
 import "kit/FoamyPrefs.js" as Prefs
 import "Model.js" as Model
 import "Preferences.js" as Preferences
+import "WeatherScene.js" as Scene
 
 // Weather state for the whole shell. 4.5 draws a bar (and so a Panel) per
 // monitor; this plugin-local singleton is shared by all of them and by the
@@ -41,6 +42,7 @@ QtObject {
   property QtObject host: null
   // The leader Panel, so the service's IPC can open its popup.
   property QtObject widgetPanel: null
+  property date widgetClock: new Date()
 
   // The helper is bin/<arch>/foamy-weather-helper under this directory.
   readonly property string pluginDir: FoamyNative.localPath(Qt.resolvedUrl("."))
@@ -61,6 +63,15 @@ QtObject {
   property int retries: 0
   property int weatherGeneration: 0
   property bool weatherRestart: false
+  // Live NOAA OVATION Prime aurora probability evaluated for `skyLocation`
+  // only while a popup shows a dark, non-overcast sky at |latitude| >= 35°.
+  property var aurora: null
+  property int auroraGeneration: 0
+  property int auroraProcGeneration: 0
+  property var auroraProcLocation: null
+  property string auroraProcInput: ""
+  property bool auroraInFlight: false
+  property bool auroraRestart: false
 
   // --- location ------------------------------------------------------------------
   property var storedLocationState: ({
@@ -89,6 +100,10 @@ QtObject {
   readonly property string configuredLocation: configuredLocationState.name
   readonly property bool hasCoordinates: !isNaN(parseFloat(String(configuredLocationState.latitude))) && !isNaN(parseFloat(String(configuredLocationState.longitude)))
   readonly property string coordinateQuery: hasCoordinates ? String(configuredLocationState.latitude) + "," + String(configuredLocationState.longitude) : ""
+  readonly property bool popupOpen: FoamyShared.demandCount("weather") > 0
+  readonly property var skyLocation: Scene.reportLocation(report, configuredLocationState)
+  readonly property string skyQuery: skyLocation ? String(skyLocation.latitude) + "," + String(skyLocation.longitude) : ""
+  readonly property bool auroraWanted: popupOpen && preferences.animations && networkReady && !helperUnavailable && Scene.auroraCandidate(Model.currentCondition(report, widgetClock), widgetClock, skyLocation)
 
   // --- network -------------------------------------------------------------------
   // WARP can leave NetworkManager's external probe at Limited while routed
@@ -103,6 +118,18 @@ QtObject {
     locationRetryTimer.stop()
     retries = 0
     locationRetries = 0
+  }
+
+  onSkyQueryChanged: {
+    auroraGeneration++
+    if (auroraProc.running) {
+      auroraRestart = true
+      auroraProc.running = false
+    } else if (auroraWanted) {
+      Qt.callLater(function () {
+        root.refreshAurora(false)
+      })
+    }
   }
 
   onCoordinateQueryChanged: {
@@ -217,10 +244,51 @@ QtObject {
     return requestUserAgent ? ["env", "MET_WEATHER_USER_AGENT=" + requestUserAgent].concat(command) : command
   }
 
+  property var auroraCommand: function (force) {
+    var command = FoamyNative.command(pluginDir, Model.HELPER, force ? ["aurora", "--force"] : ["aurora"])
+    return requestUserAgent ? ["env", "MET_WEATHER_USER_AGENT=" + requestUserAgent].concat(command) : command
+  }
+
   function refresh(force) {
     if (automaticLocation && !hasCoordinates)
       resolveLocation(force)
     refreshForecast(force)
+    if (force === true)
+      refreshAurora(true)
+  }
+
+  function refreshAurora(force) {
+    if (!auroraWanted || !skyLocation || auroraProc.running)
+      return
+    auroraRestart = false
+    auroraProcGeneration = auroraGeneration
+    auroraProcLocation = {
+      latitude: skyLocation.latitude,
+      longitude: skyLocation.longitude
+    }
+    auroraProcInput = String(skyLocation.latitude) + "\n" + String(skyLocation.longitude) + "\n"
+    auroraProc.command = auroraCommand(force === true)
+    auroraInFlight = true
+    auroraProc.stdinEnabled = true
+    auroraProc.running = true
+  }
+
+  function finishAurora(raw, generation, location) {
+    if (generation !== auroraGeneration || helperUnavailable || !location)
+      return
+    var parsed = Model.parseAurora(raw)
+    if (!parsed || !parsed.available) {
+      aurora = null
+      return
+    }
+    aurora = {
+      probability: parsed.probability,
+      overhead: parsed.overhead,
+      horizon: parsed.horizon,
+      stale: parsed.stale,
+      latitude: location.latitude,
+      longitude: location.longitude
+    }
   }
 
   function refreshForecast(force) {
@@ -390,6 +458,14 @@ QtObject {
     onTriggered: root.resolveLocation(true)
   }
 
+  property Timer auroraTimer: Timer {
+    interval: 15 * 60 * 1000
+    running: root.auroraWanted
+    repeat: true
+    triggeredOnStart: true
+    onTriggered: root.refreshAurora(false)
+  }
+
   // No outer timeout: the helper bounds each request itself (3 s to connect,
   // 10 s for the forecast, 8 s for each of up to three sunrise requests, which
   // stop at the first failure), so a fetch ends within about 35 s and
@@ -450,6 +526,39 @@ QtObject {
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: root.finishLocation(text, root.locationProc.generation)
+    }
+  }
+
+  property Process auroraProc: Process {
+    onStarted: {
+      write(root.auroraProcInput)
+      stdinEnabled = false
+    }
+    onExited: function (exitCode) {
+      finish(exitCode)
+    }
+    onRunningChanged: if (!running)
+      finish(-1)
+    function finish(exitCode) {
+      if (!root.auroraInFlight)
+        return
+      root.auroraInFlight = false
+      if (root.helperExited(exitCode))
+        return
+      if (exitCode === 0)
+        root.finishAurora(auroraOutput.text, root.auroraProcGeneration, root.auroraProcLocation)
+      else if (root.auroraProcGeneration === root.auroraGeneration)
+        root.aurora = null
+      if (root.auroraRestart) {
+        root.auroraRestart = false
+        Qt.callLater(function () {
+          root.refreshAurora(false)
+        })
+      }
+    }
+    stdout: StdioCollector {
+      id: auroraOutput
+      waitForEnd: true
     }
   }
 }

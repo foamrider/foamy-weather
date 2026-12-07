@@ -7,16 +7,20 @@ const Prefs = require("../kit/node-loader.cjs").load("FoamyPrefs")
 // value the settings UI would refuse reads as its default, never clamped.
 // (Spread: the kit runs in its own vm context, with its own Object prototype.)
 const read = settings => ({...Prefs.values(P.fields, settings)})
-const defaults = {units:'metric', automaticLocation:false, animations:true, refreshMinutes:30, locationRefreshMinutes:15, requestUserAgent:''};
+const defaults = {units:'metric', automaticLocation:false, animations:true, backgroundTheme:'aurora', refreshMinutes:30, locationRefreshMinutes:15, requestUserAgent:''};
 
 test("stored settings read through the schema", () => {
   assert.deepEqual(read({language: 'nb'}), defaults);
-  assert.deepEqual(read({language:'en', units:'imperial', automaticLocation:true, animations:false}), {...defaults, units:'imperial', automaticLocation:true, animations:false});
+  assert.deepEqual(read({language:'en', units:'imperial', automaticLocation:true, animations:false, backgroundTheme:'fjord'}),
+    {...defaults, units:'imperial', automaticLocation:true, animations:false, backgroundTheme:'fjord'});
+  for (const theme of ["aurora", "fjord", "pixel"])
+    assert.equal(read({backgroundTheme: theme}).backgroundTheme, theme, `backgroundTheme: ${theme}`);
   // Both bounds of both intervals are allowed values.
   for (const key of ["refreshMinutes", "locationRefreshMinutes"])
     for (const value of [5, 1440]) assert.equal(read({[key]: value})[key], value, `${key}: ${value}`);
   for (const [key, value] of [["refreshMinutes", 2], ["refreshMinutes", 1441], ["refreshMinutes", "45"], ["refreshMinutes", 30.5],
-                              ["locationRefreshMinutes", 99999], ["locationRefreshMinutes", 4], ["locationRefreshMinutes", "60"], ["units", "kelvin"]])
+                              ["locationRefreshMinutes", 99999], ["locationRefreshMinutes", 4], ["locationRefreshMinutes", "60"],
+                              ["units", "kelvin"], ["backgroundTheme", "retro"], ["backgroundTheme", 2]])
     assert.deepEqual(read({[key]: value})[key], defaults[key], `${key}: ${JSON.stringify(value)} reads as the default`);
 });
 

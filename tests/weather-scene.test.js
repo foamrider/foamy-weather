@@ -49,29 +49,57 @@ assert.equal(Scene.conditions({ symbol: "rain", precipitation: 30 }, noon, locat
 const hostile = [NaN, Infinity, -Infinity, -50, 1e9, "80", null]
 const points = [null, { symbol: 42 }, { symbol: {} }, { symbol: "x".repeat(100000) }]
 for (const value of hostile) {
-  points.push({ symbol: "rain", windSpeed: value }, { symbol: "cloudy", cloudCover: value },
+  points.push({ symbol: "rain", windSpeed: value }, { symbol: "rain", windGust: value },
+    { symbol: "rain", windDirection: value }, { symbol: "cloudy", cloudCover: value },
     { symbol: "rain", precipitationOneHour: value })
 }
 const places = { "a place": [noon, location], "a polar night": [midnight, tromso],
   "latitude 91": [noon, { latitude: 91, longitude: 0 }],
   "text coordinates": [noon, { latitude: "59", longitude: "10" }], "an invalid date": [new Date(NaN), location] }
+const auroras = [null, undefined, { probability: 0 }, { probability: 35 }, { probability: NaN }, { probability: 500, latitude: "bad" }]
 const unit = (value, name) => assert.ok(Number.isFinite(value) && value >= 0 && value <= 1, name + " = " + value)
 for (const point of points) {
   for (const [placeName, [when, place]] of Object.entries(places)) {
-    const c = Scene.conditions(point, when, place)
-    const name = inspect(point, { maxStringLength: 20, breakLength: Infinity }) + " with " + placeName
-    for (const key of ["cover", "rain", "snow", "thunder", "wind", "haze", "aurora"]) unit(c[key], name + ": " + key)
-    assert.ok(Number.isFinite(c.sunElevation) && !("sunAzimuth" in c), name + ": sun")
-    const light = Scene.brightness(c)
-    unit(light, name + ": brightness")
-    unit(Scene.glare(light, false), name + ": dark theme glare")
-    unit(Scene.glare(light, true), name + ": light theme glare")
-    const pace = Scene.drift(c.wind)
-    assert.ok(Number.isFinite(pace.offset) && pace.offset > 0, name + ": drift")
+    for (const ovation of auroras) {
+      const c = Scene.conditions(point, when, place, ovation)
+      const name = inspect(point, { maxStringLength: 20, breakLength: Infinity }) + " with " + placeName
+      for (const key of ["cover", "rain", "snow", "thunder", "wind", "haze", "aurora"]) unit(c[key], name + ": " + key)
+      assert.ok(Number.isFinite(c.windDirection) && c.windDirection >= -1 && c.windDirection <= 1, name + ": windDirection")
+      assert.ok(Number.isFinite(c.sunElevation) && !("sunAzimuth" in c), name + ": sun")
+      const light = Scene.brightness(c)
+      unit(light, name + ": brightness")
+      unit(Scene.glare(light, false), name + ": dark theme glare")
+      unit(Scene.glare(light, true), name + ": light theme glare")
+      const pace = Scene.drift(c.wind)
+      assert.ok(Number.isFinite(pace.offset) && pace.offset > 0, name + ": drift")
+    }
   }
 }
 assert.equal(Scene.conditions({ symbol: "rain", precipitationOneHour: 100 }, noon, location).rain, 1)
 assert.equal(Scene.conditions({ symbol: "clearsky_day", cloudCover: 100 }, noon, location).cover, 0.08)
+assert.ok(Scene.conditions({ symbol: "fair_day", cloudCover: 98 }, noon, location).cover <= 0.32,
+  "Mostly clear never turns overcast from boundary instant cloud cover")
+assert.ok(Scene.conditions({ symbol: "partlycloudy_day", cloudCover: 0 }, noon, location).cover >= 0.35
+  && Scene.conditions({ symbol: "partlycloudy_day", cloudCover: 100 }, noon, location).cover <= 0.65,
+  "Partly cloudy keeps partial clouds and visible sun/stars")
+assert.ok(Scene.conditions({ symbol: "cloudy", cloudCover: 10 }, midnight, tromso).cover >= 0.82
+  && Scene.conditions({ symbol: "cloudy", cloudCover: 10 }, midnight, tromso).aurora === 0,
+  "Cloudy forecast hides stars and aurora even when instant cloud cover lags")
+assert.ok(Scene.conditions({ symbol: "heavyrain", precipitationOneHour: 1.2 }, noon, location).rain >= 0.72,
+  "Heavy rain keeps heavy visual density on passing shower rates")
+assert.ok(Scene.conditions({ symbol: "lightrain", precipitationOneHour: 3.0 }, noon, location).rain <= 0.42,
+  "Light rain never escalates to a heavy downpour")
+assert.equal(Scene.conditions({ symbol: "rain", windDirection: 90 }, noon, location).windDirection, -1,
+  "Easterly wind blows right-to-left")
+assert.equal(Scene.conditions({ symbol: "rain", windDirection: 270 }, noon, location).windDirection, 1,
+  "Westerly wind blows left-to-right")
+assert.equal(Scene.conditions({ symbol: "rain", windDirection: 0 }, noon, location).windDirection, 0,
+  "Northerly wind has zero horizontal slant")
+assert.equal(Scene.conditions({ symbol: "rain", windDirection: 180 }, noon, location).windDirection, 0,
+  "Southerly wind has zero horizontal slant")
+assert.ok(Scene.conditions({ symbol: "rain", windSpeed: 6, windGust: 18 }, noon, location).wind
+  > Scene.conditions({ symbol: "rain", windSpeed: 6 }, noon, location).wind,
+  "Steady gusts strengthen wind factor without exceeding [0, 1]")
 assert.ok(Scene.solarPosition(noon, location.latitude, location.longitude).elevation > 0)
 assert.ok(Scene.solarPosition(new Date("2026-09-24T22:00:00Z"), location.latitude, location.longitude).elevation < 0)
 assert.ok(Scene.solarPosition(new Date("2026-06-21T22:00:00Z"), 78, 15).elevation > 0, "Polar summer remains daylight")
@@ -80,10 +108,10 @@ assert.ok(Scene.conditions({ symbol: "clearsky_night" }, noon, null).sunElevatio
 assert.ok(Scene.conditions({ symbol: "fair_polartwilight" }, noon, { latitude: null, longitude: null }).sunElevation < 0)
 // Period-boundary alignment: when MET's 1-hour symbol carries `_night` or `_day`
 // around sunset or sunrise, sunElevation clamps to match the displayed symbol.
-const sunsetNight = Scene.conditions({ symbol: "clearsky_night" }, noon, tromso)
+const sunsetNight = Scene.conditions({ symbol: "clearsky_night" }, noon, tromso, { probability: 36 })
 assert.ok(sunsetNight.sunElevation <= -0.22 && sunsetNight.aurora > 0.9,
   "_night symbol with valid coordinates clamps into night sky: " + JSON.stringify(sunsetNight))
-const sunriseDay = Scene.conditions({ symbol: "clearsky_day" }, midnight, tromso)
+const sunriseDay = Scene.conditions({ symbol: "clearsky_day" }, midnight, tromso, { probability: 36 })
 assert.ok(sunriseDay.sunElevation >= 0.03 && sunriseDay.aurora === 0,
   "_day symbol with valid coordinates clamps into daylight sky: " + JSON.stringify(sunriseDay))
 // Retained report coordinates win while a new location is still loading.
@@ -92,24 +120,36 @@ for (const bad of [null, {}, { query: "" }, { query: "95,10" }, { query: "60,190
   assert.equal(Scene.reportLocation(bad, location), location)
 }
 assert.equal(Scene.reportLocation(null, null), null)
-// Aurora: shines on clear dark and polar-twilight skies (stronger at auroral
-// latitudes), peeks between partial clouds, and vanishes in daylight, thick
-// overcast, storms, fog, or invalid forecasts.
-const tromsoNight = Scene.conditions({ symbol: "clearsky_night" }, midnight, tromso)
-const bergenNight = Scene.conditions({ symbol: "clearsky_night" }, midnight, bergen)
-const southNight = Scene.conditions({ symbol: "clearsky_night" }, midnight, { latitude: 35, longitude: 18.96 })
-const partlyNight = Scene.conditions({ symbol: "partlycloudy_night" }, midnight, tromso)
-const polarNoon = Scene.conditions({ symbol: "clearsky_polartwilight" }, new Date("2026-12-21T11:00:00Z"), tromso)
-assert.ok(tromsoNight.aurora > 0.9, "clear Arctic winter night shows strong aurora: " + tromsoNight.aurora)
-assert.ok(bergenNight.aurora > 0.8 && tromsoNight.aurora > bergenNight.aurora && bergenNight.aurora > southNight.aurora,
-  "aurora strengthens toward polar latitudes")
-assert.ok(polarNoon.aurora > 0.2, "polar winter twilight shows aurora even at midday: " + polarNoon.aurora)
-assert.ok(partlyNight.aurora > 0.2 && partlyNight.aurora < tromsoNight.aurora,
+// Aurora: requires darkness, open sky AND live NOAA OVATION Prime geomagnetic
+// activity (>= 3%). Quiet nights (0–2%) or missing space weather draw 0 aurora.
+const activeOvation = { probability: 36 }
+const moderateOvation = { probability: 16 }
+const quietOvation = { probability: 2 }
+const tromsoStorm = Scene.conditions({ symbol: "clearsky_night" }, midnight, tromso, activeOvation)
+const bergenModerate = Scene.conditions({ symbol: "clearsky_night" }, midnight, bergen, moderateOvation)
+const bergenQuiet = Scene.conditions({ symbol: "clearsky_night" }, midnight, bergen, quietOvation)
+const bergenUnloaded = Scene.conditions({ symbol: "clearsky_night" }, midnight, bergen, null)
+const partlyNight = Scene.conditions({ symbol: "partlycloudy_night" }, midnight, tromso, activeOvation)
+const polarNoon = Scene.conditions({ symbol: "clearsky_polartwilight" }, new Date("2026-12-21T11:00:00Z"), tromso, activeOvation)
+assert.ok(tromsoStorm.aurora > 0.9, "active OVATION on clear Arctic night shows strong aurora: " + tromsoStorm.aurora)
+assert.ok(bergenModerate.aurora > 0.25 && tromsoStorm.aurora > bergenModerate.aurora,
+  "aurora scales smoothly with OVATION probability")
+assert.equal(bergenQuiet.aurora, 0, "quiet clear winter night (OVATION < 3%) draws zero false aurora")
+assert.equal(bergenUnloaded.aurora, 0, "missing OVATION data draws zero false aurora")
+assert.equal(Scene.conditions({ symbol: "clearsky_night" }, midnight, bergen,
+  { probability: 45, latitude: tromso.latitude, longitude: tromso.longitude }).aurora, 0,
+  "OVATION reading for another city is never applied during a location change")
+assert.ok(polarNoon.aurora > 0.2, "polar winter twilight shows aurora when OVATION is active: " + polarNoon.aurora)
+assert.ok(partlyNight.aurora > 0.2 && partlyNight.aurora < tromsoStorm.aurora,
   "partial night clouds dim aurora without hiding it: " + partlyNight.aurora)
-assert.equal(Scene.conditions({ symbol: "clearsky_day" }, noon, tromso).aurora, 0, "daylight washes out aurora")
-assert.equal(Scene.conditions({ symbol: "fog" }, midnight, tromso).aurora, 0, "dense fog hides aurora")
-assert.equal(Scene.conditions({ symbol: "heavyrain" }, midnight, tromso).aurora, 0, "storm overcast hides aurora")
-assert.equal(Scene.conditions({ symbol: "unrecognized" }, midnight, tromso).aurora, 0, "unknown weather draws no aurora")
+assert.equal(Scene.conditions({ symbol: "clearsky_day" }, noon, tromso, activeOvation).aurora, 0, "daylight washes out aurora")
+assert.equal(Scene.conditions({ symbol: "fog" }, midnight, tromso, activeOvation).aurora, 0, "dense fog hides aurora")
+assert.equal(Scene.conditions({ symbol: "heavyrain" }, midnight, tromso, activeOvation).aurora, 0, "storm overcast hides aurora")
+assert.equal(Scene.conditions({ symbol: "unrecognized" }, midnight, tromso, activeOvation).aurora, 0, "unknown weather draws no aurora")
+assert.equal(Scene.auroraCandidate({ symbol: "clearsky_night" }, midnight, bergen), true)
+assert.equal(Scene.auroraCandidate({ symbol: "clearsky_day" }, noon, bergen), false)
+assert.equal(Scene.auroraCandidate({ symbol: "cloudy" }, midnight, bergen), false)
+assert.equal(Scene.auroraCandidate({ symbol: "clearsky_night" }, midnight, { latitude: 25, longitude: 10 }), false)
 // Drift: calm air and fog still move, and the pace never falls with the wind.
 const calm = Scene.drift(0)
 assert.ok(calm.offset >= 0.03, "calm weather drifts")

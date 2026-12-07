@@ -227,6 +227,26 @@ done
         self.assertEqual(len(self.server.log), requests, "an invalid query must not start a request")
         self.assertEqual(self.run_helper("geocode", ["extra"], check=False).returncode, 2)
 
+    def test_aurora_sends_zero_coordinates_to_noaa_and_keeps_caches_private(self):
+        reply = json.loads(self.run_helper("aurora", ["--force"], "69.6543\n18.9612\n").stdout)
+        self.assertFalse(reply["stale"])
+        self.assertGreater(reply["aurora"]["probability"], 20)
+        host, path, headers = self.server.log[-1]
+        self.assertEqual(host, "services.swpc.noaa.gov")
+        self.assertEqual(path, "/json/ovation_aurora_latest.json")
+        self.assertNotIn("69.65", path)
+        self.assertNotIn("18.96", path)
+        self.assertEqual(headers["User-Agent"], "foamy-weather (+https://github.com/foamrider/foamy-weather)")
+        # Re-evaluating another city uses the global 0600 cache without another network call.
+        quiet = json.loads(self.run_helper("aurora", (), "55.0000\n10.0248\n").stdout)
+        self.assertEqual(quiet["aurora"]["probability"], 0)
+        self.assertEqual(len(self.server.log), 1)
+        cache = self.base / "cache/omarchy-weather"
+        for file in cache.iterdir():
+            self.assertEqual(stat.S_IMODE(file.stat().st_mode), 0o600)
+            self.assertNotIn("69.65", file.name)
+            self.assertNotIn("59.75", file.name)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -20,6 +20,7 @@ const Model = require("../Model.js");
 const exec = promisify(execFile);
 const fakenet = path.join(__dirname, "fakenet.py");
 const helper = execFileSync("python3", [fakenet, "argv", "fetch"], { encoding: "utf8" }).split("\0").slice(0, -1);
+const auroraHelper = execFileSync("python3", [fakenet, "argv", "aurora"], { encoding: "utf8" }).split("\0").slice(0, -1);
 const proxyVariables = ["http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY", "SSL_CERT_DIR"];
 const forecastLimit = 2 * 1024 * 1024;
 const sunLimit = 64 * 1024;
@@ -47,22 +48,36 @@ async function fixture(t) {
   await fs.mkdir(cache, { recursive: true });
   const tls = path.join(root, "tls");
   execFileSync("python3", [fakenet, "certs", tls]);
-  const responses = { forecast: { body: forecast }, sun: { body: sun } };
+  const responses = {
+    forecast: { body: forecast },
+    sun: { body: sun },
+    aurora: {
+      body: JSON.stringify({
+        "Observation Time": new Date().toISOString(),
+        "Forecast Time": new Date().toISOString(),
+        "Data Format": "[Longitude, Latitude, Aurora]",
+        coordinates: [[19, 70, 34], [10, 63, 25], [10, 60, 0]]
+      })
+    }
+  };
   const requests = [];
   const forecastHeaders = [];
+  const auroraHeaders = [];
   const server = https.createServer({
     key: await fs.readFile(path.join(tls, "server.key")),
     cert: await fs.readFile(path.join(tls, "server.pem"))
   }, (req, res) => {
-    const kind = req.url.includes("/locationforecast/") ? "forecast" : "sun";
+    const kind = req.url.includes("/locationforecast/") ? "forecast"
+      : req.url.includes("/ovation_aurora") ? "aurora" : "sun";
     requests.push(kind);
     if (kind === "forecast") forecastHeaders.push(req.headers);
+    if (kind === "aurora") auroraHeaders.push(req.headers);
     const response = responses[kind];
     if (response.handle) {
       response.handle(req, res);
       return;
     }
-    if (kind === "forecast" && response.notModified && req.headers["if-modified-since"] === response.lastModified) {
+    if ((kind === "forecast" || kind === "aurora") && response.notModified && req.headers["if-modified-since"] === response.lastModified) {
       res.statusCode = 304;
       res.end();
       return;
@@ -99,11 +114,20 @@ async function fixture(t) {
   for (const name of proxyVariables) delete env[name];
   const cacheKey = createHash("sha256").update("12.000_34.000").digest("hex");
   const forecastPath = path.join(cache, `forecast-complete-${cacheKey}.json`);
-  return { responses, requests, forecastHeaders, cache, forecastPath, env, port,
+  return { responses, requests, forecastHeaders, auroraHeaders, cache, forecastPath, env, port,
     async run(force = false, extraEnv = {}) {
       const request = exec(helper[0], [...helper.slice(1), ...(force ? ["--force"] : [])],
         { env: { ...env, ...extraEnv }, timeout: 25000, maxBuffer: 8 * 1024 * 1024 });
       request.child.stdin.end("12\n34\n");
+      const { stdout } = await request;
+      assert.equal((await fs.readdir(cache)).some(name => name.startsWith(".")), false,
+        "temporary files must be cleaned up");
+      return JSON.parse(stdout);
+    },
+    async runAurora(coords = "69.65\n18.96\n", force = false, extraEnv = {}) {
+      const request = exec(auroraHelper[0], [...auroraHelper.slice(1), ...(force ? ["--force"] : [])],
+        { env: { ...env, ...extraEnv }, timeout: 25000, maxBuffer: 8 * 1024 * 1024 });
+      request.child.stdin.end(coords);
       const { stdout } = await request;
       assert.equal((await fs.readdir(cache)).some(name => name.startsWith(".")), false,
         "temporary files must be cleaned up");
@@ -595,4 +619,54 @@ test("sun caches older than eight days are pruned after the reply", async t => {
   assert.ok(!names.includes(path.basename(old)), "an old sun cache stayed");
   assert.ok(names.includes(path.basename(recent)), "a week-old sun cache was removed");
   assert.ok(names.includes(path.basename(other)), "only sun caches are pruned");
+});
+
+test("aurora caches NOAA OVATION globally, evaluates horizon visibility and expires stale space weather", async t => {
+  const f = await fixture(t);
+  const lastModified = "Mon, 07 Dec 2026 18:30:00 GMT";
+  f.responses.aurora.gzip = true;
+  f.responses.aurora.headers = { "Last-Modified": lastModified };
+
+  // Tromsø sees overhead aurora; Mjøndalen (60°N, 10°E) sees the 63°N curtain on its northern horizon
+  // from the same cached download; a quiet mid-latitude location (48°N, 10°E) reads 0.
+  const tromso = await f.runAurora("69.65\n18.96\n");
+  assert.equal(tromso.stale, false);
+  assert.ok(tromso.aurora.overhead > 20 && tromso.aurora.probability >= tromso.aurora.overhead);
+  const mjondalen = await f.runAurora("60.0\n10.0\n");
+  assert.deepEqual(mjondalen, { aurora: { probability: 10, overhead: 0, horizon: 10 }, stale: false });
+  const quiet = await f.runAurora("48.0\n10.0\n");
+  assert.deepEqual(quiet, { aurora: { probability: 0, overhead: 0, horizon: 0 }, stale: false });
+  assert.deepEqual(f.requests, ["aurora"], "all cities share one global OVATION cache");
+
+  // Revalidates with If-Modified-Since when older than 15 minutes; 304 renews without re-downloading.
+  const ovationPath = path.join(f.cache, "ovation-aurora.json");
+  const twentyMinAgo = new Date(Date.now() - 20 * 60 * 1000);
+  await fs.utimes(ovationPath, twentyMinAgo, twentyMinAgo);
+  f.responses.aurora = { body: "", notModified: true, lastModified };
+  const renewed = await f.runAurora("60.0\n10.0\n");
+  assert.equal(renewed.stale, false);
+  assert.equal(renewed.aurora.probability, 10);
+  assert.equal(f.auroraHeaders[1]["if-modified-since"], lastModified);
+
+  // Within the 2-hour nowcast window, a 503 falls back to the cached OVATION grid with stale: true;
+  // past 2 hours, it expires to aurora: null so old solar storms never linger overnight.
+  await fs.utimes(ovationPath, twentyMinAgo, twentyMinAgo);
+  f.responses.aurora = { body: "{}", status: 503 };
+  const fallback = await f.runAurora("60.0\n10.0\n", true);
+  assert.deepEqual(fallback, { aurora: { probability: 10, overhead: 0, horizon: 10 }, stale: true });
+
+  const threeHoursAgo = new Date(Date.now() - 3 * 3600 * 1000);
+  await fs.utimes(ovationPath, threeHoursAgo, threeHoursAgo);
+  assert.deepEqual(await f.runAurora("60.0\n10.0\n", true), { aurora: null, stale: false });
+
+  // Upstream JSON whose own Forecast Time stalled > 3 hours ago is also refused even on HTTP 200.
+  const stalledIso = new Date(Date.now() - 4 * 3600 * 1000).toISOString();
+  f.responses.aurora = {
+    body: JSON.stringify({
+      "Observation Time": stalledIso,
+      "Forecast Time": stalledIso,
+      coordinates: [[19, 70, 80]]
+    })
+  };
+  assert.deepEqual(await f.runAurora("69.65\n18.96\n", true), { aurora: null, stale: false });
 });

@@ -135,6 +135,29 @@ function parseBundle(raw) {
   }
 }
 
+function parseAurora(raw) {
+  try {
+    var reply = JSON.parse(String(raw || ""))
+    if (!reply || typeof reply !== "object") return null
+    var a = reply.aurora
+    if (a === null) return { probability: 0, overhead: 0, horizon: 0, available: false, stale: false }
+    if (!a || typeof a !== "object") return null
+    var probability = round(a.probability, 1)
+    var overhead = round(a.overhead, 1)
+    var horizon = round(a.horizon, 1)
+    if (probability === null || probability < 0 || probability > 100) return null
+    return {
+      probability: probability,
+      overhead: overhead !== null && overhead >= 0 && overhead <= 100 ? overhead : probability,
+      horizon: horizon !== null && horizon >= 0 && horizon <= 100 ? horizon : 0,
+      available: true,
+      stale: reply.stale === true
+    }
+  } catch (e) {
+    return null
+  }
+}
+
 function round(value, digits) {
   var number = parseFloat(value)
   if (isNaN(number)) return null
@@ -199,6 +222,7 @@ function pointFromEntry(entry) {
     uvIndex: round(details.ultraviolet_index_clear_sky, 1),
     cloudCover: round(details.cloud_area_fraction, 0),
     windSpeed: round(details.wind_speed, 1),
+    windGust: round(details.wind_speed_of_gust, 1),
     windDirection: round(details.wind_from_direction, 0),
     symbol: validSymbol(summary.symbol_code),
     precipitation: round(periodDetails.precipitation_amount, 1),
@@ -217,9 +241,18 @@ function forecastPoints(bundle) {
   return points
 }
 
-function currentCondition(bundle) {
+function currentCondition(bundle, now) {
   var points = forecastPoints(bundle)
-  return points.length ? points[0] : null
+  if (!points.length) return null
+  if (!(now instanceof Date) || isNaN(now.getTime())) return points[0]
+  var currentTime = now.getTime()
+  if (currentTime > points[points.length - 1].date.getTime() + 6 * 60 * 60 * 1000) return points[0]
+  var chosen = points[0]
+  for (var i = 1; i < points.length; i++) {
+    if (points[i].date.getTime() <= currentTime) chosen = points[i]
+    else break
+  }
+  return chosen
 }
 
 function sunForDate(bundle, dateKey) {
@@ -493,7 +526,7 @@ function wholeOrNull(value) {
 function currentReply(state) {
   state = state || {}
   var report = state.report
-  var point = report && state.reportCurrent ? currentCondition(report) : null
+  var point = report && state.reportCurrent ? currentCondition(report, state.now) : null
   if (point && point.temperature !== null) {
     var units = state.units === "imperial" ? "imperial" : "metric"
     var convert = typeof state.convert === "function" ? state.convert : function(value) { return Math.round(value) }
@@ -531,6 +564,7 @@ if (typeof module !== "undefined") {
     parseGeocodingResults: parseGeocodingResults,
     locationCommit: locationCommit,
     parseBundle: parseBundle,
+    parseAurora: parseAurora,
     uvIndex: uvIndex,
     localDateKey: localDateKey,
     forecastPoints: forecastPoints,

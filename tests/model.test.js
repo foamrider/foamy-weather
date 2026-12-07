@@ -94,11 +94,29 @@ const parsed = Model.parseBundle(JSON.stringify(bundle))
 test("bundle", () => {
   assert.ok(parsed)
   assert.equal(Model.parseBundle('{"forecast":{}}'), null)
+  assert.deepEqual(Model.parseAurora('{"aurora":{"probability":24.64,"overhead":18.2,"horizon":24.64},"stale":false}'), {
+    probability: 24.6,
+    overhead: 18.2,
+    horizon: 24.6,
+    available: true,
+    stale: false
+  })
+  assert.deepEqual(Model.parseAurora('{"aurora":null,"stale":false}'), {
+    probability: 0,
+    overhead: 0,
+    horizon: 0,
+    available: false,
+    stale: false
+  })
+  for (const bad of ["", "{broken", "null", "{}", '{"aurora":{}}', '{"aurora":{"probability":-1}}', '{"aurora":{"probability":101}}']) {
+    assert.equal(Model.parseAurora(bad), null, bad)
+  }
 })
 
 test("current readings", () => {
   const current = Model.currentCondition(parsed)
   assert.equal(current.temperature, 11.4)
+  assert.equal(current.windGust, null)
   assert.equal(current.uvIndex, 2.4)
   assert.equal(Model.uvIndex(current.uvIndex), "2.4")
   assert.equal(Model.uvIndex(null), "—")
@@ -107,6 +125,28 @@ test("current readings", () => {
   assert.equal(Model.iconForSymbol(current.symbol), "\u{f0590}")
   assert.equal(Model.descriptionForSymbol("partlycloudy_day"), "Partly cloudy")
   assert.equal(Model.windDirection(current.windDirection), "SV")
+
+  // As the clock crosses into a later forecast hour before the next fetch,
+  // currentCondition and currentReply advance to the active slot.
+  const midday = Model.currentCondition(parsed, new Date("2026-08-21T11:30:00Z"))
+  assert.equal(midday.symbol, "partlycloudy_day")
+  assert.equal(midday.temperature, 15.7)
+  assert.equal(Model.currentCondition(parsed, new Date("2026-08-21T05:00:00Z")).temperature, 11.4)
+  assert.equal(Model.currentCondition(parsed, new Date("2026-09-01T00:00:00Z")).temperature, 11.4)
+  const reply = Model.currentReply({
+    report: Object.assign({ locationName: "Oslo" }, parsed),
+    reportCurrent: true,
+    units: "metric",
+    now: new Date("2026-08-21T11:30:00Z"),
+    hasCoordinates: true,
+    networkConnected: true
+  })
+  assert.equal(reply.code, "partlycloudy_day")
+  assert.equal(reply.temperature, 16)
+
+  const gustEntry = entry("2026-08-21T06:00:00Z", 12, "fair_day")
+  gustEntry.data.instant.details.wind_speed_of_gust = 9.44
+  assert.equal(Model.currentCondition({ forecast: { properties: { timeseries: [gustEntry] } } }).windGust, 9.4)
 })
 
 test("symbol codes are validated and unknown or prototype keys fall back safely", () => {

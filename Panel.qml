@@ -49,6 +49,12 @@ Panel {
     value: root
     when: member.isLeader
   }
+  Binding {
+    target: WeatherService
+    property: "widgetClock"
+    value: root.now
+    when: member.isLeader
+  }
 
   // Saves in order, newest value per key; reads show a pick at once.
   FoamyPrefsQueue {
@@ -67,8 +73,11 @@ Panel {
   readonly property var preferences: Prefs.values(Preferences.fields, prefs.effectiveSettings)
   readonly property string units: preferences.units
   readonly property bool animations: preferences.animations
+  readonly property string backgroundTheme: preferences.backgroundTheme
   readonly property bool automaticLocation: WeatherService.automaticLocation
   readonly property var report: WeatherService.report
+  readonly property var aurora: WeatherService.aurora
+  onReportChanged: now = new Date()
   readonly property bool reportCurrent: WeatherService.reportCurrent
   readonly property bool loading: WeatherService.loading
   readonly property bool networkReady: WeatherService.networkReady
@@ -95,7 +104,7 @@ Panel {
   property date now: new Date()
   property int selectedDayIndex: 0
 
-  readonly property var current: Model.currentCondition(report)
+  readonly property var current: Model.currentCondition(report, now)
   readonly property string conditionIcon: current ? Model.iconForSymbol(current.symbol) : "\u{f0590}"
   readonly property string currentTemperature: current ? Preferences.temperature(current.temperature, units, FoamyI18n.number) : "--"
   readonly property string barLabel: conditionIcon + " " + currentTemperature
@@ -460,6 +469,8 @@ Panel {
       WeatherView {
         controller: root
         queue: prefs
+        backgroundTheme: root.backgroundTheme
+        aurora: root.aurora
       }
     }
   }

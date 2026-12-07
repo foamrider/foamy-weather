@@ -43,7 +43,21 @@ function reportLocation(report, fallback) {
   return fallback || null
 }
 
-function conditions(current, now, location) {
+function auroraProbability(aurora, location, hasCoords) {
+  if (!aurora || typeof aurora !== "object" || aurora.available === false) return 0
+  if (typeof aurora.latitude === "number" || typeof aurora.longitude === "number") {
+    if (!hasCoords
+        || typeof aurora.latitude !== "number" || !isFinite(aurora.latitude)
+        || typeof aurora.longitude !== "number" || !isFinite(aurora.longitude)
+        || Math.abs(aurora.latitude - location.latitude) > 0.05
+        || Math.abs(aurora.longitude - location.longitude) > 0.05) {
+      return 0
+    }
+  }
+  return bounded(aurora.probability, 0, 0, 100)
+}
+
+function conditions(current, now, location, aurora) {
   var symbol = current ? String(current.symbol || "") : ""
   var code = symbol.replace(/_(day|night|polartwilight)$/, "")
   // MET retains these two misspellings in its public Locationforecast contract.
@@ -58,12 +72,21 @@ function conditions(current, now, location) {
   var cover = code === "clearsky" ? 0 : code === "fair" ? 0.22
     : code === "partlycloudy" ? 0.5 : 0.92
   cover = bounded(current && current.cloudCover, cover * 100, 0, 100) / 100
-  // Keep the visual consistent with the displayed forecast symbol at period boundaries.
+  // Keep cloud cover strictly aligned with the displayed forecast symbol so a
+  // fair sky never turns overcast and a cloudy or wet sky never exposes sun/stars.
   if (code === "clearsky") cover = Math.min(cover, 0.08)
-  if (wet || code === "cloudy" || code === "fog") cover = Math.max(cover, 0.75)
-  var intensity = code.indexOf("heavy") === 0 ? 0.85 : code.indexOf("light") === 0 ? 0.2 : 0.5
+  else if (code === "fair") cover = Math.max(0.12, Math.min(0.32, cover))
+  else if (code === "partlycloudy") cover = Math.max(0.35, Math.min(0.65, cover))
+  else if (wet || code === "cloudy" || code === "fog") cover = Math.max(cover, 0.82)
+  var heavy = code.indexOf("heavy") === 0
+  var lightWeight = code.indexOf("light") === 0
+  var intensity = heavy ? 0.85 : lightWeight ? 0.2 : 0.5
   var amount = bounded(current && current.precipitationOneHour, -1, 0, 100)
-  if (wet && amount > 0) intensity = Math.max(0.12, Math.min(1, Math.sqrt(amount / 10)))
+  if (wet && amount > 0) {
+    var minIntensity = heavy ? 0.72 : lightWeight ? 0.12 : 0.35
+    var maxIntensity = lightWeight ? 0.42 : 1
+    intensity = Math.max(minIntensity, Math.min(maxIntensity, Math.sqrt(amount / 10)))
+  }
   var hasCoords = location
     && typeof location.latitude === "number" && isFinite(location.latitude) && Math.abs(location.latitude) <= 90
     && typeof location.longitude === "number" && isFinite(location.longitude) && Math.abs(location.longitude) <= 180
@@ -76,23 +99,49 @@ function conditions(current, now, location) {
   }
   var available = !!current && known
   var haze = code === "fog" ? 0.92 : wet ? 0.3 : 0.06
-  // Aurora Borealis / Australis: emerges from polar twilight into night where
-  // clouds and fog leave the upper sky open, strongest toward auroral latitudes.
+  var baseWind = bounded(current && current.windSpeed, 2, 0, 30)
+  var gust = bounded(current && current.windGust, baseWind, baseWind, 45)
+  var windDeg = current && typeof current.windDirection === "number" && isFinite(current.windDirection)
+    ? current.windDirection : null
+  // Horizontal flow from meteorological wind_from_direction: Easterly (90°)
+  // blows right-to-left (-1), Westerly (270°) left-to-right (+1), N/S vertical (0).
+  var rawDir = windDeg === null ? 1 : -Math.sin(windDeg * Math.PI / 180)
+  var windDirection = Math.abs(rawDir) < 1e-6 ? 0 : Math.max(-1, Math.min(1, rawDir))
+  // Aurora Borealis / Australis: requires astronomical/nautical darkness,
+  // open sky (not hidden by clouds or fog), and live NOAA OVATION Prime
+  // geomagnetic activity (`aurora.probability` >= 3% overhead or on the
+  // poleward viewing horizon). Quiet or unknown space weather renders 0.
   var darkness = smoothstep(0.01, -0.13, sunElevation)
-  var clearSky = (1 - smoothstep(0.18, 0.85, cover)) * (1 - smoothstep(0.30, 0.85, haze))
-  var absLat = hasCoords ? Math.abs(location.latitude) : 60
-  var geomagnetic = 0.35 + 0.65 * smoothstep(40, 68, absLat)
+  var clearSky = (1 - smoothstep(0.18, 0.78, cover)) * (1 - smoothstep(0.30, 0.85, haze))
+  var ovation = auroraProbability(aurora, location, hasCoords)
+  var geomagnetic = ovation >= 3 ? smoothstep(3, 35, ovation) : 0
   return {
     available: available,
     cover: cover,
     rain: rain ? intensity : sleet ? intensity * 0.55 : 0,
     snow: snow ? intensity : sleet ? intensity * 0.45 : 0,
     thunder: thunder ? 1 : 0,
-    wind: bounded(current && current.windSpeed, 2, 0, 30) / 30,
+    wind: Math.min(30, baseWind * 0.75 + gust * 0.25) / 30,
+    windDirection: windDirection,
     haze: haze,
     aurora: available ? darkness * clearSky * geomagnetic : 0,
     sunElevation: sunElevation
   }
+}
+
+// Whether an open sky view at `(current, now, location)` is dark and clear
+// enough at a high enough latitude (`>= 35°`) that live OVATION space weather
+// could produce visible aurora. Gates helper calls so daytime, overcast, low
+// latitude, and closed popups send zero space-weather requests.
+function auroraCandidate(current, now, location) {
+  if (!location || typeof location.latitude !== "number" || !isFinite(location.latitude)
+      || Math.abs(location.latitude) < 35
+      || typeof location.longitude !== "number" || !isFinite(location.longitude)
+      || Math.abs(location.longitude) > 180) {
+    return false
+  }
+  var c = conditions(current, now, location, { probability: 100 })
+  return c.available && c.aurora > 0.005
 }
 
 // Cloud drift per second for `wind` (0..1, conditions().wind). Follows the
@@ -124,6 +173,7 @@ function glare(skyBrightness, lightTheme) {
 if (typeof module !== "undefined") {
   module.exports = {
     conditions: conditions,
+    auroraCandidate: auroraCandidate,
     solarPosition: solarPosition,
     reportLocation: reportLocation,
     drift: drift,

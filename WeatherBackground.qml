@@ -3,16 +3,18 @@ import qs.Commons as Commons
 import "kit"
 import "WeatherScene.js" as Scene
 
-// The MET-driven Aurora & Celestial sky behind the weather hero. Costs nothing
-// while hidden: no timer runs and a hidden popup window renders nothing. While
-// `shown` it ticks at 20 Hz, or under reduced motion (`animate` false) renders
-// a static frame that updates only when the weather or geometry changes.
+// The MET-driven sky behind the weather hero (Aurora, Fjord, or Pixel sky).
+// Costs nothing while hidden: no timer runs and a hidden popup window renders
+// nothing. While `shown` it ticks at 20 Hz, or under reduced motion (`animate`
+// false) renders a static frame that updates only when weather or geometry changes.
 
 Item {
   id: root
+  property string theme: "aurora"
   property var current: null
   property date now: new Date()
   property var location: null
+  property var aurora: null
   property bool shown: false
   property bool animate: true
   property color surfaceColor: Commons.Color.popups.background
@@ -23,9 +25,11 @@ Item {
   // where raindrops splash on impact.
   property real splashY: -1
   property real splashMargin: 20
-  readonly property var conditions: Scene.conditions(current, now, location)
-  // Per-second drift; calm weather still moves (see Scene.drift).
+  readonly property real themeCode: theme === "fjord" ? 1 : theme === "pixel" ? 2 : 0
+  readonly property var conditions: Scene.conditions(current, now, location, aurora)
+  // Per-second drift signed by horizontal wind direction; calm or N/S wind still drifts gently.
   readonly property var drift: Scene.drift(conditions.wind)
+  readonly property real cloudDirection: conditions.windDirection < 0 ? Math.min(-0.35, conditions.windDirection) : Math.max(0.35, conditions.windDirection)
   // The software renderer (CPU rendering) draws no ShaderEffect; keep the
   // static header wash there.
   readonly property bool supported: GraphicsInfo.api !== GraphicsInfo.Software && GraphicsInfo.api !== GraphicsInfo.Unknown
@@ -51,7 +55,7 @@ Item {
     running: root.animating
     onTriggered: {
       root.elapsed = (root.elapsed + 0.05) % 4096
-      root.windOffset += root.drift.offset * 0.05
+      root.windOffset += root.drift.offset * root.cloudDirection * 0.05
     }
   }
 
@@ -78,6 +82,8 @@ Item {
     property vector4d u_surface: Qt.vector4d(root.surfaceColor.r, root.surfaceColor.g, root.surfaceColor.b, root.lightTheme ? 1 : 0)
     property real u_windOff: root.windOffset
     property real u_cornerRadius: root.cornerRadius
+    property real u_theme: root.themeCode
+    property real u_windDir: root.conditions.windDirection
     onStatusChanged: {
       if (status === ShaderEffect.Error) {
         console.warn("Weather background shader failed; keeping static header:", log)

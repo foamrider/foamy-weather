@@ -26,6 +26,8 @@ PanelKeyCatcher {
   // The FoamyPrefsQueue the settings save through, for the Settings page
   // (null in the preview).
   property QtObject queue: null
+  property string backgroundTheme: "aurora"
+  property var aurora: null
 
   readonly property var forecastDays: c.contentActive && !c.editingLocation ? Model.forecastDays(c.report, c.now) : []
   readonly property var selectedDay: forecastDays.length ? forecastDays[Math.max(0, Math.min(c.selectedDayIndex, forecastDays.length - 1))] : null
@@ -56,7 +58,7 @@ PanelKeyCatcher {
   // and weather to show. Follow the displayed report's coordinates while a
   // location change is still loading.
   readonly property var skyLocation: Scene.reportLocation(c.report, c.configuredLocationState)
-  readonly property var skyConditions: Scene.conditions(current, c.now, skyLocation)
+  readonly property var skyConditions: Scene.conditions(current, c.now, skyLocation, aurora)
   readonly property bool skyAvailable: c.animations && GraphicsInfo.api !== GraphicsInfo.Software && GraphicsInfo.api !== GraphicsInfo.Unknown && skyConditions.available
   // 0 (night) … 1 (bright overcast, fog, snow by day); see Scene.brightness.
   readonly property real skyBrightness: Scene.brightness(skyConditions)
@@ -174,9 +176,11 @@ PanelKeyCatcher {
     WeatherBackground {
       objectName: "weatherSky"
       anchors.fill: parent
+      theme: view.backgroundTheme
       current: view.current
       now: view.c.now
       location: view.skyLocation
+      aurora: view.aurora
       // Drawn only while the popup shows it; a still frame under reduced motion.
       shown: view.c.opened && !view.c.editingLocation && band.y + band.height > weatherScroll.contentY
       animate: !FoamyMotion.reduceMotion

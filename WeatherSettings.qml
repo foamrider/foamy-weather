@@ -173,5 +173,32 @@ FoamySettingsPage {
       enabled: !page.c.saving
       onClicked: page.c.savePreference("animations", !page.c.animations)
     }
+
+    FoamyDropdown {
+      width: parent.width
+      compact: true
+      label: FoamyI18n.t("Background theme")
+      value: page.c.backgroundTheme
+      queue: page.queue
+      queueKey: "backgroundTheme"
+      options: [
+        {
+          value: "aurora",
+          label: FoamyI18n.t("Aurora")
+        },
+        {
+          value: "fjord",
+          label: FoamyI18n.t("Fjord")
+        },
+        {
+          value: "pixel",
+          label: FoamyI18n.t("Pixel sky")
+        }
+      ]
+      enabled: !page.c.saving && page.c.animations
+      onChanged: function (value) {
+        page.c.savePreference("backgroundTheme", value)
+      }
+    }
   }
 }

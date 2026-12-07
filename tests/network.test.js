@@ -38,11 +38,13 @@ function timer() {
 function fixture() {
   return controller({ networkReady: false, loading: false, retries: 0, retryTimer: timer(),
     report: {cached:true}, hasCoordinates:true, configuredLocationState:{latitude:12,longitude:34},
-    weatherProc:{running:false}, locationProc:{running:false}, pluginDir:"/fixture",
-    helperUnavailable:false, FoamyNative, requestUserAgent:"", preferencesReady:true,
+    weatherProc:{running:false}, locationProc:{running:false}, auroraProc:{running:false},
+    auroraWanted:false, skyLocation:{latitude:69.65,longitude:18.96}, auroraGeneration:0,
+    auroraProcGeneration:0, auroraProcLocation:null, auroraProcInput:"", auroraInFlight:false, auroraRestart:false,
+    pluginDir:"/fixture", helperUnavailable:false, FoamyNative, requestUserAgent:"", preferencesReady:true,
     automaticLocation:true, weatherGeneration:0, locationGeneration:0, coordinateQuery:"12,34",
     configuredLocation:"Example", errorMessage:"", errorValues:[], Model,
-  }, ["forecastCommand", "refresh", "refreshForecast", "resolveLocation", "scheduleRetry", "setError", "finishWeather"]);
+  }, ["forecastCommand", "auroraCommand", "refresh", "refreshForecast", "refreshAurora", "resolveLocation", "scheduleRetry", "setError", "finishWeather"]);
 }
 test("offline refresh preserves cached weather and starts no remote helper", () => {
   const c = fixture(); c.refresh(true); c.resolveLocation(true);
@@ -58,6 +60,11 @@ test("forecast and location requests resume after readiness and do not overlap t
   assert.deepEqual(Array.from(c.locationProc.command).slice(-2), ["resolve-location", "--force"]);
   assert.equal(c.weatherProc.requestInput, "12\n34\n");
   assert.equal(c.weatherProc.stdinEnabled, true);
+  assert.equal(c.auroraProc.running, false, "aurora stays idle without open night sky demand");
+  c.auroraWanted = true; c.refresh(true);
+  assert.equal(c.auroraProc.running, true);
+  assert.deepEqual(Array.from(c.auroraProc.command), Array.from(FoamyNative.command("/fixture", "foamy-weather-helper", ["aurora", "--force"])));
+  assert.equal(c.auroraProcInput, "69.65\n18.96\n");
 });
 test("forecast retry bursts are bounded with increasing delays", () => {
   const c = fixture(); c.networkReady = true;
@@ -75,9 +82,10 @@ test("a missing helper (exit 127) is reported once and nothing retries", () => {
   const c = controller({ networkReady: true, loading: true, retries: 0, retryTimer: timer(), locationRetryTimer: timer(),
     helperUnavailable: false, FoamyNative, errorMessage: "", errorValues: [], dynamicLocationError: "",
     dynamicLocationErrorValues: [], weatherProc: { running: false }, hasCoordinates: true, automaticLocation: true,
-    locationProc: { running: false }, configuredLocationState: { latitude: 12, longitude: 34 }, pluginDir: "/fixture",
+    locationProc: { running: false }, auroraProc: { running: false }, auroraWanted: false, skyLocation: null,
+    configuredLocationState: { latitude: 12, longitude: 34 }, pluginDir: "/fixture",
     requestUserAgent: "", weatherGeneration: 0, locationGeneration: 0, Model },
-    ["helperExited", "setError", "refresh", "refreshForecast", "resolveLocation", "finishWeather", "scheduleRetry"]);
+    ["helperExited", "setError", "refresh", "refreshForecast", "refreshAurora", "resolveLocation", "finishWeather", "scheduleRetry"]);
   assert.equal(c.helperExited(1), false);
   assert.equal(c.helperUnavailable, false);
   c.finishWeather("", 0, "12,34", "");

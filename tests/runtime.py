@@ -374,6 +374,18 @@ ShellRoot {
       shell.widgets[0].moduleName = "foamy.weather"
       a.moduleName = "foamy.weather"
     }
+    var bgTheme = shell.dropdown(a.popup.bodyItem, "Background theme")
+    shell.check(bgTheme !== null && a.backgroundTheme === "aurora" && a.popup.bodyItem.backgroundTheme === "aurora",
+      "the Background theme dropdown defaults to aurora")
+    if (bgTheme) {
+      bgTheme.select("fjord")
+      shell.check(a.backgroundTheme === "fjord" && a.popup.bodyItem.backgroundTheme === "fjord"
+        && barA.saved.length === 2 && barA.saved[1].settings.backgroundTheme === "fjord",
+        "selecting Fjord updates the view and saves backgroundTheme: " + JSON.stringify(barA.saved[barA.saved.length - 1]))
+      a.savePreference("backgroundTheme", "retro")
+      shell.check(a.saveError === "That value isn't allowed." && a.backgroundTheme === "fjord",
+        "invalid backgroundTheme value refused")
+    }
     a.close()
     shell.check(shell.last(barA.hoverCalls) === false, "closing gives the bar its hover reveal back")
     shell.go(function() { return !a.opened && !a.editingLocation }, "close leaves settings", step5)

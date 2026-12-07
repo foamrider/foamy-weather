@@ -320,7 +320,31 @@ ShellRoot {
       widget.panel.close()
       widget.panel.savePreference("automaticLocation", false)
       wait.waitFor(function() { return s.coordinateQuery === query(places.C) && s.reportCurrent && !s.loading }, 30000,
-        function(ok) { finish() }, "turning automatic location off goes back to the searched place")
+        function(ok) {
+          if (!ok) return finish()
+          // Overcast/closed popup so far: no space-weather download ran yet.
+          check(s.aurora === null && !s.auroraWanted, "overcast/closed popup requests no OVATION space weather")
+          widget.panel.openFromHotkey()
+          wait.waitFor(function() { return widget.panel.popup.bodyItem !== null && !s.loading && !s.weatherProc.running }, 15000, function(openOk) {
+            if (!openOk) return finish()
+            var nightReport = JSON.parse(JSON.stringify(s.report))
+            nightReport.forecast.properties.timeseries[0].data.next_1_hours = {
+              summary: { symbol_code: "clearsky_night" },
+              details: { precipitation_amount: 0 }
+            }
+            nightReport.forecast.properties.timeseries[0].data.instant.details.cloud_area_fraction = 0
+            s.report = nightReport
+            widget.panel.now = new Date("2026-12-15T22:00:00Z")
+            wait.waitFor(function() {
+              return s.aurora !== null && !s.auroraProc.running && widget.panel.popup.bodyItem.skyConditions.aurora > 0.3
+            }, 15000, function(aOk) {
+              check(aOk && s.aurora !== null && s.aurora.probability > 15 && widget.panel.popup.bodyItem.skyConditions.aurora > 0.3,
+                "opening popup on clear night fetches OVATION aurora once per shell: " + JSON.stringify(s.aurora))
+              widget.panel.close()
+              finish()
+            }, "OVATION aurora arrives for open night popup")
+          }, "popup open refresh settles before clear-night OVATION check")
+        }, "turning automatic location off goes back to the searched place")
     }, "the popup opens")
   }
 }
@@ -366,10 +390,15 @@ def request_problems(forecasts, log, argvs, failed_argvs):
     if any(value in path for _, path, _ in log for value in ("12.3456", "56.789")):
         problems.append("the precise GeoClue position reached a server")
     agents = {
-        headers.get("User-Agent") for _, path, headers in log if fakenet.kind_of(path) in ("forecast", "sun", "reverse")
+        headers.get("User-Agent")
+        for _, path, headers in log
+        if fakenet.kind_of(path) in ("forecast", "sun", "aurora", "reverse")
     }
     if agents != {AGENT}:
-        problems.append(f"expected every MET and Nominatim request to send {AGENT!r}; saw {agents}")
+        problems.append(f"expected every MET, NOAA and Nominatim request to send {AGENT!r}; saw {agents}")
+    auroras = [path for _, path, _ in log if fakenet.kind_of(path) == "aurora"]
+    if auroras != ["/json/ovation_aurora_latest.json"]:
+        problems.append(f"expected one coordinate-free OVATION request on open night popup; saw {auroras}")
     if not any("fetch" in argv for argv in argvs) or not any("resolve-location" in argv for argv in argvs):
         problems.append(f"the fetch and location helpers were not seen while they ran: {argvs}")
     secrets = ("62.5", "8.25", "64.5", "10.5", "12.35", "56.79", "12.3456", "56.789")
