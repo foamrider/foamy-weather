@@ -21,6 +21,28 @@ function bounded(value, fallback, minimum, maximum) {
     ? Math.max(minimum, Math.min(maximum, value)) : fallback
 }
 
+function smoothstep(edge0, edge1, value) {
+  var t = bounded((value - edge0) / (edge1 - edge0), 0, 0, 1)
+  return t * t * (3 - 2 * t)
+}
+
+// Coordinates of the displayed report while a location change is still loading,
+// falling back to the configured location once current or when unset.
+function reportLocation(report, fallback) {
+  if (report && typeof report.query === "string") {
+    var parts = report.query.split(",")
+    if (parts.length === 2) {
+      var lat = Number(parts[0])
+      var lon = Number(parts[1])
+      if (parts[0].trim() !== "" && parts[1].trim() !== ""
+          && isFinite(lat) && Math.abs(lat) <= 90 && isFinite(lon) && Math.abs(lon) <= 180) {
+        return { latitude: lat, longitude: lon }
+      }
+    }
+  }
+  return fallback || null
+}
+
 function conditions(current, now, location) {
   var symbol = current ? String(current.symbol || "") : ""
   var code = symbol.replace(/_(day|night|polartwilight)$/, "")
@@ -42,41 +64,47 @@ function conditions(current, now, location) {
   var intensity = code.indexOf("heavy") === 0 ? 0.85 : code.indexOf("light") === 0 ? 0.2 : 0.5
   var amount = bounded(current && current.precipitationOneHour, -1, 0, 100)
   if (wet && amount > 0) intensity = Math.max(0.12, Math.min(1, Math.sqrt(amount / 10)))
-  var sun = { elevation: symbol.endsWith("_night") ? -0.5 : symbol.endsWith("_polartwilight") ? -0.06 : 0.6, azimuth: Math.PI }
-  if (now instanceof Date && isFinite(now.getTime()) && location
-      && typeof location.latitude === "number" && isFinite(location.latitude) && Math.abs(location.latitude) <= 90
-      && typeof location.longitude === "number" && isFinite(location.longitude) && Math.abs(location.longitude) <= 180) {
-    sun = solarPosition(now, location.latitude, location.longitude)
+  var hasCoords = location
+    && typeof location.latitude === "number" && isFinite(location.latitude) && Math.abs(location.latitude) <= 90
+    && typeof location.longitude === "number" && isFinite(location.longitude) && Math.abs(location.longitude) <= 180
+  var sunElevation = symbol.endsWith("_night") ? -0.5 : symbol.endsWith("_polartwilight") ? -0.06 : 0.6
+  if (now instanceof Date && isFinite(now.getTime()) && hasCoords) {
+    sunElevation = solarPosition(now, location.latitude, location.longitude).elevation
+    // Keep day/night sky consistent with MET's 1-hour symbol around sunrise and sunset.
+    if (symbol.endsWith("_night")) sunElevation = Math.min(sunElevation, -0.22)
+    else if (symbol.endsWith("_day")) sunElevation = Math.max(sunElevation, 0.03)
   }
+  var available = !!current && known
+  var haze = code === "fog" ? 0.92 : wet ? 0.3 : 0.06
+  // Aurora Borealis / Australis: emerges from polar twilight into night where
+  // clouds and fog leave the upper sky open, strongest toward auroral latitudes.
+  var darkness = smoothstep(0.01, -0.13, sunElevation)
+  var clearSky = (1 - smoothstep(0.18, 0.85, cover)) * (1 - smoothstep(0.30, 0.85, haze))
+  var absLat = hasCoords ? Math.abs(location.latitude) : 60
+  var geomagnetic = 0.35 + 0.65 * smoothstep(40, 68, absLat)
   return {
-    available: !!current && known,
+    available: available,
     cover: cover,
     rain: rain ? intensity : sleet ? intensity * 0.55 : 0,
     snow: snow ? intensity : sleet ? intensity * 0.45 : 0,
-    thunder: thunder ? 0.25 : 0,
+    thunder: thunder ? 1 : 0,
     wind: bounded(current && current.windSpeed, 2, 0, 30) / 30,
-    haze: code === "fog" ? 0.92 : wet ? 0.3 : 0.06,
-    high: [cover * 0.12, 0, 0],
-    mid: [wet ? cover * 0.2 : 0, 0, wet ? cover * 0.72 : 0],
-    low: [code === "fog" ? 0.8 : 0, wet ? 0 : cover * 0.65, wet ? 0 : cover * 0.55, thunder ? 0.55 : 0],
-    sunElevation: sun.elevation,
-    sunAzimuth: sun.azimuth
+    haze: haze,
+    aurora: available ? darkness * clearSky * geomagnetic : 0,
+    sunElevation: sunElevation
   }
 }
 
-// Sky drift per second for `wind` (0..1, conditions().wind): the cloud
-// layers' offset and the clouds' evolution. Both follow the wind, with a floor
-// (about a light breeze) so calm weather and fog still visibly move; strong
-// wind keeps its old pace.
+// Cloud drift per second for `wind` (0..1, conditions().wind). Follows the
+// wind with a light-breeze floor so calm weather still visibly moves.
 function drift(wind) {
   var w = bounded(wind, 0, 0, 1)
-  return { offset: Math.max(0.03, 0.006 + w * 0.22), evolution: Math.max(0.12, 0.07 + w * 0.09) }
+  return { offset: Math.max(0.03, 0.006 + w * 0.22) }
 }
 
 // How bright the drawn sky is, 0 (night) … 1 (overcast, fog or snow by
-// day), for the veil and surfaces that keep text readable over it. Daylight
-// follows the sun's elevation; a clear day sky is a mid blue, cloud, haze
-// and snow whiten it.
+// day), for surfaces that keep text readable over it. Daylight follows the
+// sun's elevation; cloud, haze and snow whiten it.
 function brightness(c) {
   if (!c || !c.available) return 0
   var t = Math.max(0, Math.min(1, (bounded(c.sunElevation, 0, -2, 2) + 0.12) / 0.32))
@@ -85,12 +113,21 @@ function brightness(c) {
   return day * (0.55 + 0.45 * white)
 }
 
-// How much the sky competes with the text, 0 … 1: a dark theme's light text
-// against bright skies; a light theme's dark text against nearly every sky
-// (even fog, snow and overcast are drawn mid grey), most at night.
+// How much the sky competes with text on the readings strip, 0 … 1: a dark
+// theme's light text competes with bright daylight skies; a light theme's dark
+// text competes most when the unlifted scene is dark.
 function glare(skyBrightness, lightTheme) {
   var b = bounded(skyBrightness, 0, 0, 1)
   return lightTheme ? 1 - 0.3 * b : b
 }
 
-if (typeof module !== "undefined") module.exports = { conditions: conditions, solarPosition: solarPosition, drift: drift, brightness: brightness, glare: glare }
+if (typeof module !== "undefined") {
+  module.exports = {
+    conditions: conditions,
+    solarPosition: solarPosition,
+    reportLocation: reportLocation,
+    drift: drift,
+    brightness: brightness,
+    glare: glare
+  }
+}

@@ -52,9 +52,11 @@ PanelKeyCatcher {
   // The band's meta under the place: today's range, or what is missing.
   readonly property string headerMeta: !current ? (c.loading ? FoamyI18n.t("Loading weather…") : FoamyI18n.t("Waiting for weather")) : forecastDays.length ? FoamyI18n.t("High %1 · Low %2", [temperature(forecastDays[0].high), temperature(forecastDays[0].low)]) : ""
 
-  // The sky shader and its blur need a GPU renderer (known once the popup
-  // window exists) and weather to show.
-  readonly property var skyConditions: Scene.conditions(current, c.now, c.configuredLocationState)
+  // The sky shader needs a GPU renderer (known once the popup window exists)
+  // and weather to show. Follow the displayed report's coordinates while a
+  // location change is still loading.
+  readonly property var skyLocation: Scene.reportLocation(c.report, c.configuredLocationState)
+  readonly property var skyConditions: Scene.conditions(current, c.now, skyLocation)
   readonly property bool skyAvailable: c.animations && GraphicsInfo.api !== GraphicsInfo.Software && GraphicsInfo.api !== GraphicsInfo.Unknown && skyConditions.available
   // 0 (night) … 1 (bright overcast, fog, snow by day); see Scene.brightness.
   readonly property real skyBrightness: Scene.brightness(skyConditions)
@@ -170,16 +172,20 @@ PanelKeyCatcher {
   Component {
     id: skyComponent
     WeatherBackground {
+      objectName: "weatherSky"
       anchors.fill: parent
       current: view.current
       now: view.c.now
-      location: view.c.configuredLocationState
+      location: view.skyLocation
       // Drawn only while the popup shows it; a still frame under reduced motion.
       shown: view.c.opened && !view.c.editingLocation && band.y + band.height > weatherScroll.contentY
       animate: !FoamyMotion.reduceMotion
       surfaceColor: Commons.Color.popups.background
+      textColor: FoamyPalette.text
       lightTheme: view.lightTheme
       cornerRadius: band.topRadius
+      splashY: stripSlot.visible && strip.height > 0 ? band.height - FoamyStyle.bandPaddingBottom - strip.height : -1
+      splashMargin: FoamyStyle.padding
       onFailed: view.skyFailed = true
     }
   }
@@ -359,6 +365,7 @@ PanelKeyCatcher {
         // hero slot keeps clear of the Settings button on both sides; the
         // strip runs to the band's own padding instead.
         Item {
+          id: stripSlot
           visible: !!view.current
           Layout.fillWidth: true
           Layout.topMargin: FoamyStyle.gapLarge
