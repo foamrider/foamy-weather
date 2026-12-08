@@ -21,8 +21,34 @@ function bounded(value, fallback, minimum, maximum) {
     ? Math.max(minimum, Math.min(maximum, value)) : fallback
 }
 
-function conditions(current, now, location) {
-  var symbol = current ? String(current.symbol || "") : ""
+function cloudCover(code, wet, measured) {
+  var cover = code === "clearsky" ? 0 : code === "fair" ? 0.22
+    : code === "partlycloudy" ? 0.5 : 0.92
+  cover = bounded(measured, cover * 100, 0, 100) / 100
+  // Keep the visual consistent with the displayed forecast symbol at period boundaries.
+  if (code === "clearsky") cover = Math.min(cover, 0.08)
+  if (wet || code === "cloudy" || code === "fog") cover = Math.max(cover, 0.75)
+  return cover
+}
+
+function precipitationIntensity(code, wet, measured) {
+  var intensity = code.indexOf("heavy") === 0 ? 0.85 : code.indexOf("light") === 0 ? 0.2 : 0.5
+  var amount = bounded(measured, -1, 0, 100)
+  if (wet && amount > 0) intensity = Math.max(0.12, Math.min(1, Math.sqrt(amount / 10)))
+  return intensity
+}
+
+function sceneSunPosition(symbol, now, location) {
+  var sun = { elevation: symbol.endsWith("_night") ? -0.5 : symbol.endsWith("_polartwilight") ? -0.06 : 0.6, azimuth: Math.PI }
+  if (now instanceof Date && isFinite(now.getTime()) && location
+      && typeof location.latitude === "number" && isFinite(location.latitude) && Math.abs(location.latitude) <= 90
+      && typeof location.longitude === "number" && isFinite(location.longitude) && Math.abs(location.longitude) <= 180) {
+    sun = solarPosition(now, location.latitude, location.longitude)
+  }
+  return sun
+}
+
+function symbolConditions(symbol) {
   var code = symbol.replace(/_(day|night|polartwilight)$/, "")
   // MET retains these two misspellings in its public Locationforecast contract.
   code = code.replace(/^lights(sleet|snow)showersandthunder$/, "light$1showersandthunder")
@@ -32,33 +58,26 @@ function conditions(current, now, location) {
   var snow = code.indexOf("snow") !== -1
   var sleet = code.indexOf("sleet") !== -1
   var thunder = code.indexOf("thunder") !== -1
-  var wet = rain || snow || sleet
-  var cover = code === "clearsky" ? 0 : code === "fair" ? 0.22
-    : code === "partlycloudy" ? 0.5 : 0.92
-  cover = bounded(current && current.cloudCover, cover * 100, 0, 100) / 100
-  // Keep the visual consistent with the displayed forecast symbol at period boundaries.
-  if (code === "clearsky") cover = Math.min(cover, 0.08)
-  if (wet || code === "cloudy" || code === "fog") cover = Math.max(cover, 0.75)
-  var intensity = code.indexOf("heavy") === 0 ? 0.85 : code.indexOf("light") === 0 ? 0.2 : 0.5
-  var amount = bounded(current && current.precipitationOneHour, -1, 0, 100)
-  if (wet && amount > 0) intensity = Math.max(0.12, Math.min(1, Math.sqrt(amount / 10)))
-  var sun = { elevation: symbol.endsWith("_night") ? -0.5 : symbol.endsWith("_polartwilight") ? -0.06 : 0.6, azimuth: Math.PI }
-  if (now instanceof Date && isFinite(now.getTime()) && location
-      && typeof location.latitude === "number" && isFinite(location.latitude) && Math.abs(location.latitude) <= 90
-      && typeof location.longitude === "number" && isFinite(location.longitude) && Math.abs(location.longitude) <= 180) {
-    sun = solarPosition(now, location.latitude, location.longitude)
-  }
+  return { code: code, known: known, rain: rain, snow: snow, sleet: sleet, thunder: thunder, wet: rain || snow || sleet }
+}
+
+function conditions(current, now, location) {
+  var symbol = current ? String(current.symbol || "") : ""
+  var weather = symbolConditions(symbol)
+  var cover = cloudCover(weather.code, weather.wet, current && current.cloudCover)
+  var intensity = precipitationIntensity(weather.code, weather.wet, current && current.precipitationOneHour)
+  var sun = sceneSunPosition(symbol, now, location)
   return {
-    available: !!current && known,
+    available: !!current && weather.known,
     cover: cover,
-    rain: rain ? intensity : sleet ? intensity * 0.55 : 0,
-    snow: snow ? intensity : sleet ? intensity * 0.45 : 0,
-    thunder: thunder ? 0.25 : 0,
+    rain: weather.rain ? intensity : weather.sleet ? intensity * 0.55 : 0,
+    snow: weather.snow ? intensity : weather.sleet ? intensity * 0.45 : 0,
+    thunder: weather.thunder ? 0.25 : 0,
     wind: bounded(current && current.windSpeed, 2, 0, 30) / 30,
-    haze: code === "fog" ? 0.92 : wet ? 0.3 : 0.06,
+    haze: weather.code === "fog" ? 0.92 : weather.wet ? 0.3 : 0.06,
     high: [cover * 0.12, 0, 0],
-    mid: [wet ? cover * 0.2 : 0, 0, wet ? cover * 0.72 : 0],
-    low: [code === "fog" ? 0.8 : 0, wet ? 0 : cover * 0.65, wet ? 0 : cover * 0.55, thunder ? 0.55 : 0],
+    mid: [weather.wet ? cover * 0.2 : 0, 0, weather.wet ? cover * 0.72 : 0],
+    low: [weather.code === "fog" ? 0.8 : 0, weather.wet ? 0 : cover * 0.65, weather.wet ? 0 : cover * 0.55, weather.thunder ? 0.55 : 0],
     sunElevation: sun.elevation,
     sunAzimuth: sun.azimuth
   }

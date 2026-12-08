@@ -264,26 +264,7 @@ helper's test-only `FOAMY_WEATHER_TEST_CONNECT` and `SSL_CERT_FILE`). Nothing
 is sent to the real services, and all files go to temporary HOME/XDG
 directories.
 
-`tests/validate.sh` runs everything: foamy-kit's checks, the linters and
-formatters (pinned in `mise.toml`; run `mise install` first; findings that
-existed at adoption are in `tests/lint/*-baseline.txt`), the helper's Rust
-tests, and then `tests/suite.sh`, which runs the tests below. `--ci` is what
-CI runs (no Quickshell, no Omarchy host); `--fast` skips the Rust tests and
-the offscreen runtime tests. One by one:
-
-```sh
-for t in tests/*.test.js tests/i18n.test.cjs; do node "$t"; done   # service.test.js: current() and the entry
-python3 -m unittest tests.test_location_privacy
-bash tests/test-weather-location.sh
-FOAMY_HELPER="[\"$PWD/bin/aarch64/foamy-weather-helper\"]" node tests/weather-fetch.test.js   # and the two above
-bash tests/kit-check.sh
-python3 "$FOAMY_KIT/preview/i18n_runtime.py" .  # live language switching (foamy-kit's shared check)
-python3 tests/runtime.py                       # needs foamy-kit (FOAMY_KIT)
-python3 tests/keys-runtime.py                  # the popup's keys after Settings closes, in a window; needs foamy-kit
-python3 tests/search-runtime.py                # the location search; needs foamy-kit
-python3 tests/fetch-runtime.py                 # the fetch: place changes, failures, automatic location; needs foamy-kit
-python3 tests/sky-gpu.py                       # the sky on a GPU (eglfs on a render node); skips without one
-```
+Run `mise install` once, then `tests/validate.sh`. [tests/suite.sh](tests/suite.sh) lists the individual tests.
 
 The offscreen tests run on Omarchy 4.5, the installed `/usr/share/omarchy/shell`
 (`FOAMY_HOST_45` picks another 4.5 tree). runtime.py, keys-runtime.py,
