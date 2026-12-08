@@ -198,7 +198,7 @@ function parseAurora(raw) {
   if (!isRecord(reply)) return null
   var a = reply.aurora
   if (a === null) return { probability: 0, overhead: 0, horizon: 0, ttlSeconds: 0, available: false, stale: false }
-  if (!isRecord(a) || !numberInRange(a.probability, 0, 100) || !numberInRange(a.ttlSeconds, 1e-6, 7200)) return null
+  if (!isRecord(a) || !numberInRange(a.probability, 0, 100) || !numberInRange(a.ttlSeconds, 1, 7200)) return null
   var probability = round(a.probability, 1)
   var overhead = optionalPercent(a.overhead, probability)
   var horizon = optionalPercent(a.horizon, 0)

@@ -334,7 +334,7 @@ fn run(args: &[OsString]) -> String {
 
     let mut stale = false;
     let active_grid = if fresh {
-        cached_entry.map(|(_, grid)| (grid, cached_age.max(0)))
+        cached_entry.map(|(cache, grid)| (grid, Some(cache.mtime.tv_sec)))
     } else {
         let validator = (cached_entry.is_some()
             && (0..=STALE_FILE_MAX_AGE).contains(&cached_age)
@@ -345,7 +345,7 @@ fn run(args: &[OsString]) -> String {
                 if util::write_private(&cache_path, &response.body).is_ok() {
                     save_meta_capped(&meta_path, &response, "", util::now(), EXPIRES_MAX_AGE);
                 }
-                Some((grid, 0))
+                Some((grid, None))
             }
             Download::NotModified(response) if cached_entry.is_some() => {
                 let _ = util::set_times(&cache_path, None);
@@ -356,26 +356,26 @@ fn run(args: &[OsString]) -> String {
                     util::now(),
                     EXPIRES_MAX_AGE,
                 );
-                cached_entry.map(|(_, grid)| (grid, 0))
+                cached_entry.map(|(_, grid)| (grid, None))
             }
-            Download::NotModified(_) | Download::Failed => {
-                if (0..=STALE_FILE_MAX_AGE).contains(&cached_age) {
-                    stale = true;
-                    cached_entry.map(|(_, grid)| (grid, cached_age.max(0)))
-                } else {
-                    None
-                }
-            }
+            Download::NotModified(_) | Download::Failed => cached_entry.map(|(cache, grid)| {
+                stale = true;
+                (grid, Some(cache.mtime.tv_sec))
+            }),
         }
     };
 
     let eval_now = util::now();
-    let Some((grid, used_age)) = active_grid.filter(|(g, _)| valid_model_time(g, eval_now)) else {
+    let Some((grid, cache_mtime)) = active_grid.filter(|(g, _)| valid_model_time(g, eval_now))
+    else {
         return null_reply();
     };
-    let file_ttl = (STALE_FILE_MAX_AGE - used_age).clamp(0, STALE_FILE_MAX_AGE);
-    let model_ttl =
-        (MODEL_TIME_WINDOW - (eval_now - grid.model_time).max(0)).clamp(0, MODEL_TIME_WINDOW);
+    let used_age = cache_mtime.map_or(0, |mtime| eval_now - mtime);
+    if !(0..STALE_FILE_MAX_AGE).contains(&used_age) {
+        return null_reply();
+    }
+    let file_ttl = STALE_FILE_MAX_AGE - used_age;
+    let model_ttl = MODEL_TIME_WINDOW - (eval_now - grid.model_time).max(0);
     let ttl_seconds = file_ttl.min(model_ttl);
     if ttl_seconds <= 0 {
         return null_reply();

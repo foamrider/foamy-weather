@@ -724,6 +724,20 @@ test("aurora caches NOAA OVATION globally, isolates User-Agent, honours the 15m 
   assert.equal(fallback.stale, true);
   assert.equal(fallback.aurora.probability, 10);
 
+  // A cache that crosses the 2-hour boundary while waiting for a slow 503 expires at reply time.
+  const nearlyExpired = new Date(Date.now() - 7199 * 1000);
+  await fs.utimes(ovationPath, nearlyExpired, nearlyExpired);
+  f.responses.aurora = {
+    handle(_req, res) {
+      setTimeout(() => {
+        res.statusCode = 503;
+        res.end("{}");
+      }, 1500);
+    }
+  };
+  assert.deepEqual(await f.runAurora("60.0\n10.0\n", true), { aurora: null, stale: false },
+    "cache age is re-evaluated after the HTTP request finishes");
+
   const threeHoursAgo = new Date(Date.now() - 3 * 3600 * 1000);
   await fs.utimes(ovationPath, threeHoursAgo, threeHoursAgo);
   assert.deepEqual(await f.runAurora("60.0\n10.0\n", true), { aurora: null, stale: false });

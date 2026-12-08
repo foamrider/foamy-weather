@@ -68,7 +68,12 @@ QtObject {
   // Live NOAA OVATION Prime aurora probability evaluated for `skyLocation`
   // only while a popup visibly renders a dark, non-overcast sky at |latitude| >= 35°.
   property var aurora: null
+  property var wallClock: function () {
+    return Date.now()
+  }
   property double nextAuroraAutoMs: 0
+  property double auroraProcStartedMs: 0
+  property bool auroraLastReplyStale: false
   property int auroraGeneration: 0
   property int auroraProcGeneration: 0
   property var auroraProcLocation: null
@@ -177,10 +182,22 @@ QtObject {
     return now && typeof now.getTime === "function" && isFinite(now.getTime()) ? now.getTime() : Date.now()
   }
 
+  function clearAurora() {
+    aurora = null
+    auroraExpiryTimer.stop()
+  }
+
+  function expireAurora() {
+    var wall = wallClock()
+    if (Math.abs(currentMs() - wall) < 120000)
+      now = new Date(wall)
+    clearAurora()
+  }
+
   function tickClock() {
-    now = new Date()
-    if (aurora && typeof aurora.validUntil === "number" && currentMs() > aurora.validUntil)
-      aurora = null
+    now = new Date(wallClock())
+    if (aurora && typeof aurora.validUntil === "number" && currentMs() >= aurora.validUntil)
+      clearAurora()
   }
 
   onActiveChanged: if (active) {
@@ -280,14 +297,16 @@ QtObject {
   }
 
   function refreshAurora(force) {
-    var ms = currentMs()
-    if (aurora && typeof aurora.validUntil === "number" && ms > aurora.validUntil)
-      aurora = null
+    var wall = wallClock()
+    var ms = Math.abs(currentMs() - wall) < 120000 ? wall : currentMs()
+    if (aurora && typeof aurora.validUntil === "number" && ms >= aurora.validUntil)
+      clearAurora()
     if (!auroraWanted || !skyLocation || auroraProc.running)
       return
-    if (force !== true && aurora === null && nextAuroraAutoMs > ms)
+    if (force !== true && nextAuroraAutoMs > wall)
       return
     auroraRestart = false
+    auroraProcStartedMs = wall
     auroraProcGeneration = auroraGeneration
     auroraProcLocation = {
       latitude: skyLocation.latitude,
@@ -306,12 +325,16 @@ QtObject {
     auroraInFlight = false
     if (helperExited(exitCode))
       return
+    auroraLastReplyStale = false
     if (exitCode === 0)
       finishAurora(raw, auroraProcGeneration, auroraProcLocation)
     else if (auroraProcGeneration === auroraGeneration)
-      aurora = null
-    if (auroraProcGeneration === auroraGeneration && aurora === null)
-      nextAuroraAutoMs = currentMs() + 15 * 60 * 1000
+      clearAurora()
+    // Measure the 15-minute failure cooldown from attempt start (with 2s timer
+    // slack) for both failed and stale-cache fallback replies, so popup reopens
+    // do not hammer NOAA while an open popup's 15m timer tick still fires.
+    if (auroraProcGeneration === auroraGeneration && (aurora === null || auroraLastReplyStale))
+      nextAuroraAutoMs = auroraProcStartedMs + 15 * 60 * 1000 - 2000
     if (auroraRestart) {
       auroraRestart = false
       Qt.callLater(function () {
@@ -325,11 +348,16 @@ QtObject {
       return
     var parsed = Model.parseAurora(raw)
     if (!parsed || !parsed.available) {
-      aurora = null
+      clearAurora()
       return
     }
+    var wall = wallClock()
+    if (Math.abs(currentMs() - wall) < 120000)
+      now = new Date(wall)
     var baseMs = currentMs()
-    nextAuroraAutoMs = 0
+    auroraLastReplyStale = parsed.stale === true
+    if (!auroraLastReplyStale)
+      nextAuroraAutoMs = 0
     aurora = {
       probability: parsed.probability,
       fetchedAt: baseMs,
@@ -337,6 +365,8 @@ QtObject {
       latitude: location.latitude,
       longitude: location.longitude
     }
+    auroraExpiryTimer.interval = parsed.ttlSeconds * 1000
+    auroraExpiryTimer.restart()
   }
 
   function refreshForecast(force) {
@@ -516,6 +546,10 @@ QtObject {
     running: root.active
     repeat: true
     onTriggered: root.tickClock()
+  }
+
+  property Timer auroraExpiryTimer: Timer {
+    onTriggered: root.expireAurora()
   }
 
   property Timer auroraTimer: Timer {

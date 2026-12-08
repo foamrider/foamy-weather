@@ -47,7 +47,7 @@ function auroraValidAt(aurora, now) {
   if (!hasExpiry) return true
   if (!(now instanceof Date) || !isFinite(now.getTime())) return false
   var ms = now.getTime()
-  if (typeof aurora.validUntil === "number" && (!isFinite(aurora.validUntil) || ms > aurora.validUntil)) return false
+  if (typeof aurora.validUntil === "number" && (!isFinite(aurora.validUntil) || ms >= aurora.validUntil)) return false
   if (typeof aurora.fetchedAt === "number" && (!isFinite(aurora.fetchedAt) || ms < aurora.fetchedAt - 60000 || ms - aurora.fetchedAt > 7200000)) return false
   return true
 }

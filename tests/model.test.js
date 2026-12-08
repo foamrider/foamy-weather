@@ -129,7 +129,7 @@ test("bundle", () => {
   for (const bad of ["", "{broken", "null", "[]", "{}", '{"aurora":[]}', '{"aurora":{}}',
     '{"aurora":{"probability":"25","ttlSeconds":7200}}', '{"aurora":{"probability":25,"overhead":"10","ttlSeconds":7200}}',
     '{"aurora":{"probability":25,"overhead":-1,"ttlSeconds":7200}}', '{"aurora":{"probability":25,"horizon":101,"ttlSeconds":7200}}',
-    '{"aurora":{"probability":25}}', '{"aurora":{"probability":25,"ttlSeconds":0}}', '{"aurora":{"probability":25,"ttlSeconds":7201}}',
+    '{"aurora":{"probability":25}}', '{"aurora":{"probability":25,"ttlSeconds":0}}', '{"aurora":{"probability":25,"ttlSeconds":0.2}}', '{"aurora":{"probability":25,"ttlSeconds":7201}}',
     '{"aurora":{"probability":-1,"ttlSeconds":7200}}', '{"aurora":{"probability":101,"ttlSeconds":7200}}']) {
     assert.equal(Model.parseAurora(bad), null, bad)
   }
