@@ -1,3 +1,4 @@
+const precipitationSymbols = require("./precipitation-symbols.cjs")
 const assert = require("node:assert/strict")
 const { inspect } = require("node:util")
 const Scene = require("../WeatherScene.js")
@@ -14,21 +15,13 @@ for (const symbol of ["clearsky_day", "fair_night", "partlycloudy_polartwilight"
   assert.equal(scene(symbol).snow, 0)
   assert.equal(scene(symbol).thunder, 0)
 }
-for (const weight of ["light", "", "heavy"]) {
-  for (const precipitation of ["rain", "snow", "sleet"]) {
-    for (const showers of ["", "showers"]) {
-      for (const thunder of ["", "andthunder"]) {
-        for (const suffix of ["", "_day", "_night", "_polartwilight"]) {
-          const result = scene(weight + precipitation + showers + thunder + suffix)
-          assert.equal(result.available, true)
-          assert.equal(result.rain > 0, precipitation !== "snow")
-          assert.equal(result.snow > 0, precipitation !== "rain")
-          assert.equal(result.thunder, thunder !== "" ? 1 : 0)
-          assert.ok(result.cover >= 0.75)
-        }
-      }
-    }
-  }
+for (const { symbol, precipitation, thunder } of precipitationSymbols()) {
+  const result = scene(symbol)
+  assert.equal(result.available, true, symbol)
+  assert.equal(result.rain > 0, precipitation !== "snow", symbol)
+  assert.equal(result.snow > 0, precipitation !== "rain", symbol)
+  assert.equal(result.thunder, thunder !== "" ? 1 : 0, symbol)
+  assert.ok(result.cover >= 0.75, symbol)
 }
 assert.ok(scene("heavyrain").rain > scene("lightrain").rain)
 // MET keeps these two misspellings in its public codes; both must draw the

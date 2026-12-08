@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const precipitationSymbols = require('./precipitation-symbols.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
@@ -44,7 +45,7 @@ test('every key the plugin and its helper emit has a catalog entry', () => {
   for (const [, key] of sources.matchAll(/FoamyI18n\.tn?\("((?:[^"\\]|\\.)*)"/g)) assert.ok(Object.hasOwn(I.en, key), `missing catalog key: ${key}`);
   // Errors travel as keys: `settingsError = "…"`, `setError("…")`, and a
   // fallback after `||` on an error assignment.
-  const errors = new Set();
+  const errors = new Set([Model.parseGeocodingReply("null").error]);
   for (const [, key] of sources.matchAll(/(?:settingsError = |setError\()"([^"]+)"/g)) errors.add(key);
   for (const [, key] of sources.matchAll(/Error = [^\n]*\|\| "([^"]+)"/g)) errors.add(key);
   assert.ok(errors.size >= 7, `error keys found: ${[...errors].join(' | ')}`);
@@ -65,12 +66,7 @@ test('every text the popup shows has a catalog entry', () => {
   const codes = ['cloudy', 'fog'];
   for (const base of ['clearsky', 'fair', 'partlycloudy'])
     for (const suffix of ['_day', '_night', '_polartwilight']) codes.push(base + suffix);
-  for (const weight of ['light', '', 'heavy'])
-    for (const precipitation of ['rain', 'sleet', 'snow'])
-      for (const showers of ['', 'showers'])
-        for (const thunder of ['', 'andthunder'])
-          for (const suffix of ['', '_day', '_night', '_polartwilight'])
-            codes.push(weight + precipitation + showers + thunder + suffix);
+  for (const { symbol } of precipitationSymbols()) codes.push(symbol)
   // MET's own spelling of two codes (double "s").
   codes.push('lightssleetshowersandthunder_day', 'lightssnowshowersandthunder_night');
   for (const code of codes) {

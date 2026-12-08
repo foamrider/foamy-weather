@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fakenet  # noqa: E402
 
 LATITUDE, LONGITUDE = "12.3456", "-56.7890"
-FORECAST = '{"type":"Feature","properties":{"timeseries":[{"time":"2026-10-09T10:00:00Z","data":{}}]}}'
+FORECAST = fakenet.forecast_body()
 SUN = '{"properties":{"sunrise":{"time":"2026-10-09T06:00:00Z"},"sunset":{"time":"2026-10-09T18:00:00Z"}}}'
 
 

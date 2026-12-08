@@ -26,39 +26,85 @@ function smoothstep(edge0, edge1, value) {
   return t * t * (3 - 2 * t)
 }
 
+function hasCoordinates(location) {
+  return !!location
+    && typeof location.latitude === "number" && isFinite(location.latitude) && Math.abs(location.latitude) <= 90
+    && typeof location.longitude === "number" && isFinite(location.longitude) && Math.abs(location.longitude) <= 180
+}
+
 // Coordinates of the displayed report while a location change is still loading,
 // falling back to the configured location once current or when unset.
 function reportLocation(report, fallback) {
-  if (report && typeof report.query === "string") {
-    var parts = report.query.split(",")
-    if (parts.length === 2) {
-      var lat = Number(parts[0])
-      var lon = Number(parts[1])
-      if (parts[0].trim() !== "" && parts[1].trim() !== ""
-          && isFinite(lat) && Math.abs(lat) <= 90 && isFinite(lon) && Math.abs(lon) <= 180) {
-        return { latitude: lat, longitude: lon }
-      }
-    }
-  }
-  return fallback || null
+  if (!report || typeof report.query !== "string") return fallback || null
+  var parts = report.query.split(",")
+  if (parts.length !== 2 || parts[0].trim() === "" || parts[1].trim() === "") return fallback || null
+  var place = { latitude: Number(parts[0]), longitude: Number(parts[1]) }
+  return hasCoordinates(place) ? place : (fallback || null)
 }
 
-function auroraProbability(aurora, location, hasCoords) {
+function auroraProbability(aurora, location, validCoords) {
   if (!aurora || typeof aurora !== "object" || aurora.available === false) return 0
-  if (typeof aurora.latitude === "number" || typeof aurora.longitude === "number") {
-    if (!hasCoords
-        || typeof aurora.latitude !== "number" || !isFinite(aurora.latitude)
-        || typeof aurora.longitude !== "number" || !isFinite(aurora.longitude)
-        || Math.abs(aurora.latitude - location.latitude) > 0.05
-        || Math.abs(aurora.longitude - location.longitude) > 0.05) {
-      return 0
-    }
+  var tagged = typeof aurora.latitude === "number" || typeof aurora.longitude === "number"
+  if (tagged && (!validCoords || !hasCoordinates(aurora)
+      || Math.abs(aurora.latitude - location.latitude) > 0.05
+      || Math.abs(aurora.longitude - location.longitude) > 0.05)) {
+    return 0
   }
   return bounded(aurora.probability, 0, 0, 100)
 }
 
-function conditions(current, now, location, aurora) {
-  var symbol = current ? String(current.symbol || "") : ""
+function cloudCover(code, wet, measured) {
+  var cover = code === "clearsky" ? 0 : code === "fair" ? 0.22
+    : code === "partlycloudy" ? 0.5 : 0.92
+  cover = bounded(measured, cover * 100, 0, 100) / 100
+  // Keep cloud cover strictly aligned with the displayed forecast symbol so a
+  // fair sky never turns overcast and a cloudy or wet sky never exposes sun/stars.
+  if (code === "clearsky") return Math.min(cover, 0.08)
+  if (code === "fair") return Math.max(0.12, Math.min(0.32, cover))
+  if (code === "partlycloudy") return Math.max(0.35, Math.min(0.65, cover))
+  if (wet || code === "cloudy" || code === "fog") return Math.max(cover, 0.82)
+  return cover
+}
+
+function precipitationIntensity(code, wet, measured) {
+  var heavy = code.indexOf("heavy") === 0
+  var lightWeight = code.indexOf("light") === 0
+  var intensity = heavy ? 0.85 : lightWeight ? 0.2 : 0.5
+  var amount = bounded(measured, -1, 0, 100)
+  if (wet && amount > 0) {
+    var minIntensity = heavy ? 0.72 : lightWeight ? 0.12 : 0.35
+    var maxIntensity = lightWeight ? 0.42 : 1
+    intensity = Math.max(minIntensity, Math.min(maxIntensity, Math.sqrt(amount / 10)))
+  }
+  return intensity
+}
+
+function sceneSunElevation(symbol, now, location, validCoords) {
+  var elevation = symbol.endsWith("_night") ? -0.5 : symbol.endsWith("_polartwilight") ? -0.06 : 0.6
+  if (now instanceof Date && isFinite(now.getTime()) && validCoords) {
+    elevation = solarPosition(now, location.latitude, location.longitude).elevation
+    // Keep day/night sky consistent with MET's 1-hour symbol around sunrise and sunset.
+    if (symbol.endsWith("_night")) elevation = Math.min(elevation, -0.22)
+    else if (symbol.endsWith("_day")) elevation = Math.max(elevation, 0.03)
+  }
+  return elevation
+}
+
+function windMotion(current) {
+  var baseWind = bounded(current && current.windSpeed, 2, 0, 30)
+  var gust = bounded(current && current.windGust, baseWind, baseWind, 45)
+  var windDeg = current && typeof current.windDirection === "number" && isFinite(current.windDirection)
+    ? current.windDirection : null
+  // Horizontal flow from meteorological wind_from_direction: Easterly (90°)
+  // blows right-to-left (-1), Westerly (270°) left-to-right (+1), N/S vertical (0).
+  var rawDir = windDeg === null ? 1 : -Math.sin(windDeg * Math.PI / 180)
+  return {
+    speed: Math.min(30, baseWind * 0.75 + gust * 0.25) / 30,
+    direction: Math.abs(rawDir) < 1e-6 ? 0 : Math.max(-1, Math.min(1, rawDir))
+  }
+}
+
+function symbolConditions(symbol) {
   var code = symbol.replace(/_(day|night|polartwilight)$/, "")
   // MET retains these two misspellings in its public Locationforecast contract.
   code = code.replace(/^lights(sleet|snow)showersandthunder$/, "light$1showersandthunder")
@@ -68,61 +114,35 @@ function conditions(current, now, location, aurora) {
   var snow = code.indexOf("snow") !== -1
   var sleet = code.indexOf("sleet") !== -1
   var thunder = code.indexOf("thunder") !== -1
-  var wet = rain || snow || sleet
-  var cover = code === "clearsky" ? 0 : code === "fair" ? 0.22
-    : code === "partlycloudy" ? 0.5 : 0.92
-  cover = bounded(current && current.cloudCover, cover * 100, 0, 100) / 100
-  // Keep cloud cover strictly aligned with the displayed forecast symbol so a
-  // fair sky never turns overcast and a cloudy or wet sky never exposes sun/stars.
-  if (code === "clearsky") cover = Math.min(cover, 0.08)
-  else if (code === "fair") cover = Math.max(0.12, Math.min(0.32, cover))
-  else if (code === "partlycloudy") cover = Math.max(0.35, Math.min(0.65, cover))
-  else if (wet || code === "cloudy" || code === "fog") cover = Math.max(cover, 0.82)
-  var heavy = code.indexOf("heavy") === 0
-  var lightWeight = code.indexOf("light") === 0
-  var intensity = heavy ? 0.85 : lightWeight ? 0.2 : 0.5
-  var amount = bounded(current && current.precipitationOneHour, -1, 0, 100)
-  if (wet && amount > 0) {
-    var minIntensity = heavy ? 0.72 : lightWeight ? 0.12 : 0.35
-    var maxIntensity = lightWeight ? 0.42 : 1
-    intensity = Math.max(minIntensity, Math.min(maxIntensity, Math.sqrt(amount / 10)))
-  }
-  var hasCoords = location
-    && typeof location.latitude === "number" && isFinite(location.latitude) && Math.abs(location.latitude) <= 90
-    && typeof location.longitude === "number" && isFinite(location.longitude) && Math.abs(location.longitude) <= 180
-  var sunElevation = symbol.endsWith("_night") ? -0.5 : symbol.endsWith("_polartwilight") ? -0.06 : 0.6
-  if (now instanceof Date && isFinite(now.getTime()) && hasCoords) {
-    sunElevation = solarPosition(now, location.latitude, location.longitude).elevation
-    // Keep day/night sky consistent with MET's 1-hour symbol around sunrise and sunset.
-    if (symbol.endsWith("_night")) sunElevation = Math.min(sunElevation, -0.22)
-    else if (symbol.endsWith("_day")) sunElevation = Math.max(sunElevation, 0.03)
-  }
-  var available = !!current && known
-  var haze = code === "fog" ? 0.92 : wet ? 0.3 : 0.06
-  var baseWind = bounded(current && current.windSpeed, 2, 0, 30)
-  var gust = bounded(current && current.windGust, baseWind, baseWind, 45)
-  var windDeg = current && typeof current.windDirection === "number" && isFinite(current.windDirection)
-    ? current.windDirection : null
-  // Horizontal flow from meteorological wind_from_direction: Easterly (90°)
-  // blows right-to-left (-1), Westerly (270°) left-to-right (+1), N/S vertical (0).
-  var rawDir = windDeg === null ? 1 : -Math.sin(windDeg * Math.PI / 180)
-  var windDirection = Math.abs(rawDir) < 1e-6 ? 0 : Math.max(-1, Math.min(1, rawDir))
+  return { code: code, known: known, rain: rain, snow: snow, sleet: sleet, thunder: thunder, wet: rain || snow || sleet }
+}
+
+function conditions(current, now, location, aurora) {
+  var symbol = current ? String(current.symbol || "") : ""
+  var weather = symbolConditions(symbol)
+  var cover = cloudCover(weather.code, weather.wet, current && current.cloudCover)
+  var intensity = precipitationIntensity(weather.code, weather.wet, current && current.precipitationOneHour)
+  var validCoords = hasCoordinates(location)
+  var sunElevation = sceneSunElevation(symbol, now, location, validCoords)
+  var available = !!current && weather.known
+  var haze = weather.code === "fog" ? 0.92 : weather.wet ? 0.3 : 0.06
+  var motion = windMotion(current)
   // Aurora Borealis / Australis: requires astronomical/nautical darkness,
   // open sky (not hidden by clouds or fog), and live NOAA OVATION Prime
   // geomagnetic activity (`aurora.probability` >= 3% overhead or on the
   // poleward viewing horizon). Quiet or unknown space weather renders 0.
   var darkness = smoothstep(0.01, -0.13, sunElevation)
   var clearSky = (1 - smoothstep(0.18, 0.78, cover)) * (1 - smoothstep(0.30, 0.85, haze))
-  var ovation = auroraProbability(aurora, location, hasCoords)
+  var ovation = auroraProbability(aurora, location, validCoords)
   var geomagnetic = ovation >= 3 ? smoothstep(3, 35, ovation) : 0
   return {
     available: available,
     cover: cover,
-    rain: rain ? intensity : sleet ? intensity * 0.55 : 0,
-    snow: snow ? intensity : sleet ? intensity * 0.45 : 0,
-    thunder: thunder ? 1 : 0,
-    wind: Math.min(30, baseWind * 0.75 + gust * 0.25) / 30,
-    windDirection: windDirection,
+    rain: weather.rain ? intensity : weather.sleet ? intensity * 0.55 : 0,
+    snow: weather.snow ? intensity : weather.sleet ? intensity * 0.45 : 0,
+    thunder: weather.thunder ? 1 : 0,
+    wind: motion.speed,
+    windDirection: motion.direction,
     haze: haze,
     aurora: available ? darkness * clearSky * geomagnetic : 0,
     sunElevation: sunElevation
@@ -134,12 +154,7 @@ function conditions(current, now, location, aurora) {
 // could produce visible aurora. Gates helper calls so daytime, overcast, low
 // latitude, and closed popups send zero space-weather requests.
 function auroraCandidate(current, now, location) {
-  if (!location || typeof location.latitude !== "number" || !isFinite(location.latitude)
-      || Math.abs(location.latitude) < 35
-      || typeof location.longitude !== "number" || !isFinite(location.longitude)
-      || Math.abs(location.longitude) > 180) {
-    return false
-  }
+  if (!hasCoordinates(location) || Math.abs(location.latitude) < 35) return false
   var c = conditions(current, now, location, { probability: 100 })
   return c.available && c.aurora > 0.005
 }

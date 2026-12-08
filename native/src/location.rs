@@ -11,9 +11,9 @@ use rustix::fs::{self as rfs, AtFlags, Mode, OFlags};
 use rustix::io::Errno;
 use serde_json::Value;
 
+use crate::settings::LOCATION_LIMIT;
 use crate::util;
 
-const MAX_LOCATION: u64 = 64 * 1024;
 const USAGE: &str = "Usage: foamy-weather-helper location --set < location.json | --migrate";
 
 struct Paths {
@@ -53,7 +53,7 @@ fn read_location(data: &[u8]) -> Option<String> {
 }
 
 fn read_location_file(path: &Path) -> io::Result<Option<String>> {
-    match foamy_helper::fs::read_file_limited(path, MAX_LOCATION) {
+    match foamy_helper::fs::read_file_limited(path, LOCATION_LIMIT) {
         Ok(data) => Ok(read_location(&data)),
         Err(error)
             if error.kind() == io::ErrorKind::NotFound
@@ -141,7 +141,7 @@ fn migrate(paths: &Paths) -> ExitCode {
 
 fn set(paths: &Paths) -> ExitCode {
     // The whole location stays in stdin, never in argv.
-    let location = foamy_helper::io::read_stdin_limited(MAX_LOCATION)
+    let location = foamy_helper::io::read_stdin_limited(LOCATION_LIMIT)
         .ok()
         .and_then(|data| read_location(&data));
     let Some(location) = location else {

@@ -71,7 +71,8 @@ one IPC target: the service answers `foamy.weather` while it is loaded (the
 popup functions reach the widget's popup and do nothing without one), and the
 widget answers only when no service is loaded. Settings come from the widget
 while one exists, else from the `plugins[]` entry, else from the bar entry.
-The service only reads `shell.json`.
+The service opens `shell.json` read-only and accepts files up to 1 MiB.
+If a read fails, the service keeps the last settings.
 
 `omarchy-shell foamy.weather current` (or, from a plugin, foamy-kit's
 `FoamyPeerIpc`) returns one line of JSON and never waits for the network:
@@ -105,7 +106,7 @@ network costs one deadline, not four. A cached forecast answers at once.
 ## Settings
 
 Settings live in the widget's entry in `shell.json` (or the `plugins[]` entry,
-for the service). The popup sets the first three; set the others with
+for the service). The popup sets the first four; set the others with
 `omarchy bar set foamy.weather <key> <json> --json`.
 A stored value outside these rules (a string, or out of range) reads as the
 default, as the popup would refuse it.
@@ -127,7 +128,9 @@ The searched location is stored, owner-only, in
 `~/.config/omarchy/weather-location.local.json`: when the widget starts, a
 valid location there is copied to state if the new file does not exist. The
 original stays in config so edits and extra fields survive the migration.
-An existing state file takes precedence.
+An existing state file takes precedence. Each location file can hold up to
+64 KiB. A failed read keeps the previous location. Removing the searched
+location restores the stock location.
 
 ## Privacy and network use
 
@@ -273,26 +276,7 @@ helper's test-only `FOAMY_WEATHER_TEST_CONNECT` and `SSL_CERT_FILE`). Nothing
 is sent to the real services, and all files go to temporary HOME/XDG
 directories.
 
-`tests/validate.sh` runs everything: foamy-kit's checks, the linters and
-formatters (pinned in `mise.toml`; run `mise install` first; findings that
-existed at adoption are in `tests/lint/*-baseline.txt`), the helper's Rust
-tests, and then `tests/suite.sh`, which runs the tests below. `--ci` is what
-CI runs (no Quickshell, no Omarchy host); `--fast` skips the Rust tests and
-the offscreen runtime tests. One by one:
-
-```sh
-for t in tests/*.test.js tests/i18n.test.cjs; do node "$t"; done   # service.test.js: current() and the entry
-python3 -m unittest tests.test_location_privacy
-bash tests/test-weather-location.sh
-FOAMY_HELPER="[\"$PWD/bin/aarch64/foamy-weather-helper\"]" node tests/weather-fetch.test.js   # and the two above
-bash tests/kit-check.sh
-python3 "$FOAMY_KIT/preview/i18n_runtime.py" .  # live language switching (foamy-kit's shared check)
-python3 tests/runtime.py                       # needs foamy-kit (FOAMY_KIT)
-python3 tests/keys-runtime.py                  # the popup's keys after Settings closes, in a window; needs foamy-kit
-python3 tests/search-runtime.py                # the location search; needs foamy-kit
-python3 tests/fetch-runtime.py                 # the fetch: place changes, failures, automatic location; needs foamy-kit
-python3 tests/sky-gpu.py                       # the sky on a GPU (eglfs on a render node); skips without one
-```
+Run `mise install` once, then `tests/validate.sh`. [tests/suite.sh](tests/suite.sh) lists the individual tests.
 
 The offscreen tests run on Omarchy 4.5, the installed `/usr/share/omarchy/shell`
 (`FOAMY_HOST_45` picks another 4.5 tree). runtime.py, keys-runtime.py,

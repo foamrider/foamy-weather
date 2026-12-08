@@ -71,6 +71,12 @@
 //!   model timestamp within ±3 h) and evaluates overhead + poleward-horizon
 //!   visibility locally.
 //!
+//! ## `read-settings PATH`
+//!
+//! A regular shell.json (up to 1 MiB) or weather.json/foamy-weather-location.json
+//! (up to 64 KiB), as UTF-8 on stdout. Exit 3 means absent. Other failures leave
+//! the previous settings in use.
+//!
 //! ## `location --set | --migrate` (was weather-location.sh)
 //!
 //! The searched place, `${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/
@@ -164,6 +170,7 @@ mod geocode;
 mod http;
 mod location;
 mod resolve;
+mod settings;
 mod util;
 
 fn main() -> ExitCode {
@@ -176,10 +183,11 @@ fn main() -> ExitCode {
         Some("aurora") => aurora::main(&rest),
         Some("location") => location::main(&rest),
         Some("resolve-location") => resolve::main(&rest),
+        Some("read-settings") => settings::main(&rest),
         Some("geocode") => geocode::main(&rest),
         _ => {
             eprintln!(
-                "Usage: foamy-weather-helper fetch [--force] | aurora [--force] | location --set|--migrate | resolve-location [--force] | geocode"
+                "Usage: foamy-weather-helper fetch [--force] | aurora [--force] | location --set|--migrate | resolve-location [--force] | geocode | read-settings PATH"
             );
             ExitCode::from(2)
         }

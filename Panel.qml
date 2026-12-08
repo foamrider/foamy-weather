@@ -360,33 +360,22 @@ Panel {
         Qt.callLater(root.startGeocode)
       if (!geocodeProc.wanted)
         return
-      // No helper for this CPU: say so; searches only run on typing, never retried.
-      if (FoamyNative.unavailable(exitCode))
-        root.settingsError = FoamyNative.UNAVAILABLE_TEXT
-      else if (exitCode !== 0)
-        root.settingsError = "Could not search for a location"
+      if (exitCode !== 0) {
+        root.settingsError = FoamyNative.unavailable(exitCode) ? FoamyNative.UNAVAILABLE_TEXT : Model.SEARCH_FAILED
+        return
+      }
+      var response = Model.parseGeocodingReply(geocodeOutput.text)
+      if (response.error) {
+        root.settingsError = response.error
+        return
+      }
+      root.locationSuggestions = response.results
+      root.searchCompleted = true
+      root.suggestionIndex = 0
     }
     stdout: StdioCollector {
+      id: geocodeOutput
       waitForEnd: true
-      onStreamFinished: {
-        if (!geocodeProc.wanted)
-          return
-        var response
-        try {
-          response = JSON.parse(text)
-        } catch (error) {
-          if (root.settingsError !== FoamyNative.UNAVAILABLE_TEXT)
-            root.settingsError = "Could not search for a location"
-          return
-        }
-        if (response.error) {
-          root.settingsError = response.error === Model.HTTPS_UNSUPPORTED ? Model.HTTPS_UNSUPPORTED : "Could not search for a location"
-          return
-        }
-        root.locationSuggestions = Model.parseGeocodingResults(text)
-        root.searchCompleted = true
-        root.suggestionIndex = 0
-      }
     }
   }
 

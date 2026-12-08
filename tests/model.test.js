@@ -67,6 +67,10 @@ test("location files", () => {
     ['{"name":5,"label":"Kept","lat":1,"lon":2}', { name: "Kept", latitude: 1, longitude: 2 }],
     ["broken", unset], ["null", unset], ["5", unset], ["", unset]
   ]) assert.deepEqual(Model.parseLocationFile(raw), expected, raw)
+  const previous = { name: "Home", latitude: 1, longitude: 2 }
+  for (const raw of ["{", "null", "[]", '{"lat":"1 wrong","lon":2}', '{"lat":1}'])
+    assert.deepEqual(Model.parseLocationFile(raw, previous), previous, raw)
+  assert.deepEqual(Model.parseLocationFile("{}", previous), unset, "clearing a location still applies")
 })
 
 test("automatic location replies", () => {
@@ -92,6 +96,18 @@ test("automatic location replies", () => {
 
 const parsed = Model.parseBundle(JSON.stringify(bundle))
 test("bundle", () => {
+  for (const timeseries of ["x", { length: 2 }]) {
+    assert.equal(Model.parseBundle(JSON.stringify({ forecast: { properties: { timeseries } } })), null)
+  }
+  assert.equal(Model.parseBundle(JSON.stringify({ ...bundle, sun: { length: 2 } })), null)
+  const good = bundle.forecast.properties.timeseries[0]
+  for (const bad of [null, {}, { ...good, time: null }, { ...good, time: "2026-02-30T06:00:00Z" },
+    { ...good, data: { instant: { details: { air_temperature: "12" } } } },
+    { ...good, data: { instant: { details: { air_temperature: 12, wind_speed_of_gust: "9" } } } },
+    { ...good, data: { instant: good.data.instant, next_6_hours: { details: { precipitation_amount: {} } } } }]) {
+    const forecast = { ...bundle.forecast, properties: { timeseries: [good, bad] } }
+    assert.equal(Model.parseBundle(JSON.stringify({ ...bundle, forecast })), null, JSON.stringify(bad))
+  }
   assert.ok(parsed)
   assert.equal(Model.parseBundle('{"forecast":{}}'), null)
   assert.deepEqual(Model.parseAurora('{"aurora":{"probability":24.64,"overhead":18.2,"horizon":24.64},"stale":false}'), {
@@ -108,7 +124,9 @@ test("bundle", () => {
     available: false,
     stale: false
   })
-  for (const bad of ["", "{broken", "null", "{}", '{"aurora":{}}', '{"aurora":{"probability":-1}}', '{"aurora":{"probability":101}}']) {
+  for (const bad of ["", "{broken", "null", "[]", "{}", '{"aurora":[]}', '{"aurora":{}}',
+    '{"aurora":{"probability":"25"}}', '{"aurora":{"probability":25,"overhead":"10"}}',
+    '{"aurora":{"probability":-1}}', '{"aurora":{"probability":101}}']) {
     assert.equal(Model.parseAurora(bad), null, bad)
   }
 })
@@ -213,15 +231,16 @@ test("sunset time", () => {
 test("search replies are untrusted", () => {
   // Search replies are untrusted: at most the five places asked for (count=5),
   // each with a string name and numeric coordinates the location file accepts.
+  const results = raw => Model.parseGeocodingReply(raw).results
   const place = (name, latitude, longitude, extra = {}) => ({ name, latitude, longitude, ...extra })
-  assert.deepEqual(Model.parseGeocodingResults(JSON.stringify({ results: [
+  assert.deepEqual(results(JSON.stringify({ results: [
     place("Oslo", 59.91, 10.75, { admin1: "Oslo", country: "Norway" }),
     place("Bergen", 60.39, 5.32, { admin1: { nested: true }, country: "Norway" })
   ] })), [
     { name: "Oslo", description: "Oslo, Norway", latitude: 59.91, longitude: 10.75 },
     { name: "Bergen", description: "Norway", latitude: 60.39, longitude: 5.32 }
   ])
-  assert.deepEqual(Model.parseGeocodingResults(JSON.stringify({ results: [
+  assert.deepEqual(results(JSON.stringify({ results: [
     place("Text", "59.91", 10.75), place("North", 91, 0), place("East", 0, 181), place("Gone", null, 0),
     place({ name: "Object" }, 1, 1), place("", 1, 1), null, "Oslo", place("Kept", -90, 180)
   ] })).map(result => result.name), ["Kept"])
@@ -229,11 +248,11 @@ test("search replies are untrusted", () => {
   const room = 65536 - Buffer.byteLength(JSON.stringify(place("", 1, 1)) + "\n")
   const exact = "ø".repeat(Math.floor(room / 2)) + "a".repeat(room % 2)
   const sizes = ["broken\ud800", exact + "x", '"'.repeat(room), "🌦".repeat(room / 4 + 1), exact, "Town"]
-  const offered = Model.parseGeocodingResults(JSON.stringify({ results: sizes.map(name => place(name, 1, 1)) }))
+  const offered = results(JSON.stringify({ results: sizes.map(name => place(name, 1, 1)) }))
   assert.deepEqual(offered.map(item => item.name.length), [exact.length, 4])
   const many = Array.from({ length: 2000 }, (_, i) => place("Place " + i, 1, 1))
-  assert.deepEqual(Model.parseGeocodingResults(JSON.stringify({ results: many })).map(result => result.name),
+  assert.deepEqual(results(JSON.stringify({ results: many })).map(result => result.name),
     ["Place 0", "Place 1", "Place 2", "Place 3", "Place 4"])
   for (const raw of ["", "{", "null", "[]", '{"results":"Oslo"}', '{"results":{"length":3}}', '{"error":true}'])
-    assert.deepEqual(Model.parseGeocodingResults(raw), [], raw)
+    assert.equal(Model.parseGeocodingReply(raw).error, "Could not search for a location", raw)
 })

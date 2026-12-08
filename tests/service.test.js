@@ -80,6 +80,11 @@ test("current() without data for the configured place says why", () => {
   const noTemperature = copy(report)
   noTemperature.forecast.properties.timeseries[0].data.instant.details.air_temperature = null
   assert.deepEqual(reply({ report: noTemperature }), { ok: false, reason: "error" })
+  for (const temperature of [1e308, -1e308]) {
+    noTemperature.forecast.properties.timeseries[0].data.instant.details.air_temperature = temperature
+    for (const units of ["metric", "imperial"])
+      assert.deepEqual(reply({ report: noTemperature, units }), { ok: false, reason: "error" })
+  }
   assert.deepEqual(Model.currentReply(undefined), { ok: false, reason: "no-location" })
 })
 

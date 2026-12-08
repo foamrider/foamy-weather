@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict")
+const precipitationSymbols = require("./precipitation-symbols.cjs")
 const fs = require("node:fs")
 const path = require("node:path")
 const { assetForSymbol } = require("../WeatherIcons.js")
@@ -28,12 +29,7 @@ assert.equal(assetForSymbol("../../outside"), "cloudy")
 
 // Exercise the full MET precipitation family against the actual vendored files.
 const symbols = Object.keys(examples)
-for (const weight of ["light", "", "heavy"])
-  for (const precipitation of ["rain", "snow", "sleet"])
-    for (const showers of ["", "showers"])
-      for (const thunder of ["", "andthunder"])
-        for (const suffix of ["", "_day", "_night", "_polartwilight"])
-          symbols.push(weight + precipitation + showers + thunder + suffix)
+for (const { symbol } of precipitationSymbols()) symbols.push(symbol)
 for (const symbol of symbols) {
   const file = path.join(__dirname, "../icons", assetForSymbol(symbol) + ".svg")
   const svg = fs.readFileSync(file, "utf8")

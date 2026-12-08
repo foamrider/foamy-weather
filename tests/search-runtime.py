@@ -47,6 +47,7 @@ import Quickshell
 import Quickshell.Io
 import "harness"
 import "plugin" as Weather
+import "plugin/kit" as Kit
 
 ShellRoot {
   id: shell
@@ -64,10 +65,23 @@ ShellRoot {
   }
 
   MockBar { id: bar }
-  Item { id: holder }
+  FloatingWindow {
+    implicitWidth: 1920
+    implicitHeight: 1080
+    ScreenSim { id: sim }
+    Item { id: holder; parent: sim.anchor; anchors.fill: parent }
+  }
   // One line per search request that reached the stand-in.
   FileView { id: arrived; path: ARRIVED; blockLoading: true; printErrors: false }
   function arrivals() { arrived.reload(); return arrived.text().split("\n").length - 1 }
+  function errorLabel(item) {
+    if (!item || item.objectName === "settingsErrorText") return item
+    for (var child of item.children || []) {
+      var found = errorLabel(child)
+      if (found) return found
+    }
+    return null
+  }
 
   Component.onCompleted: {
     // Offline (the kit's fake NetworkManager, main() below), so no forecast
@@ -153,6 +167,21 @@ ShellRoot {
         if (a.searching || shell.arrivals() < 4 || a.settingsError === "") return
         shell.check(a.settingsError === "Could not search for a location" && !a.searchCompleted,
           "a refused search says so: " + JSON.stringify(a.settingsError))
+        a.searchEdited("Malformed")
+        shell.step++
+        break
+      case 7:
+        if (a.searching || shell.arrivals() < 5) return
+        var label = shell.errorLabel(a.popup.bodyItem)
+        shell.check(!a.searchCompleted && label && label.visible && label.text === Kit.FoamyI18n.t("Could not search for a location"),
+          "a JSON null reply settles with visible search feedback: " + JSON.stringify(label && [label.text, label.visible]))
+        a.searchEdited("Empty")
+        shell.step++
+        break
+      case 8:
+        if (a.searching || shell.arrivals() < 6) return
+        shell.check(a.searchCompleted && a.settingsError === "" && a.locationSuggestions.length === 0,
+          "a subsequent search with no matches completes normally")
         shell.finish()
       }
     }
@@ -331,7 +360,9 @@ def slow_search(handler):
     refused = "name=Fail&" in handler.path
     if not refused:
         time.sleep(SEARCH_DELAY)
-    body = b"{}" if refused else fakenet.SEARCH.encode()
+    body = b"{}" if refused or "name=Empty&" in handler.path else fakenet.SEARCH.encode()
+    if "name=Malformed&" in handler.path:
+        body = b"null"
     try:
         handler.send_response(503 if refused else 200)
         handler.send_header("Content-Type", "application/json")
@@ -419,9 +450,9 @@ def main():
             searches = server.paths("search")
             saved = run.base / "home/.local/state/omarchy/settings/foamy-weather-location.json"
     checks = [line.split("FOAMY OK ", 1)[1] for line in run.log.splitlines() if "FOAMY OK " in line]
-    if run.ok and len(searches) != 4:
+    if run.ok and len(searches) != 6:
         run.ok = False
-        print(f"{run.host_name}: expected four searches at the stand-in, saw {searches}")
+        print(f"{run.host_name}: expected six searches at the stand-in, saw {searches}")
     if run.ok and not all("&language=no&" in path for path in searches):
         run.ok = False
         print(f"{run.host_name}: a search did not ask for Norwegian names: {searches}")
