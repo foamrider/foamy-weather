@@ -138,7 +138,7 @@ function locationCommit(text, suggestions, selectedIndex) {
   return choices[index] || { name: name, latitude: null, longitude: null }
 }
 
-var INSTANT_VALUES = ["relative_humidity", "ultraviolet_index_clear_sky", "cloud_area_fraction", "wind_speed", "wind_from_direction"]
+var INSTANT_VALUES = ["relative_humidity", "ultraviolet_index_clear_sky", "cloud_area_fraction", "wind_speed", "wind_speed_of_gust", "wind_from_direction"]
 var PERIODS = ["next_1_hours", "next_6_hours", "next_12_hours"]
 
 function optionalNumber(value) {
@@ -176,6 +176,40 @@ function parseBundle(raw) {
     return bundle
   } catch (e) {
     return null
+  }
+}
+
+function numberInRange(value, minimum, maximum) {
+  return typeof value === "number" && isFinite(value) && value >= minimum && value <= maximum
+}
+
+function optionalPercent(value, fallback) {
+  if (value == null) return fallback
+  return numberInRange(value, 0, 100) ? round(value, 1) : null
+}
+
+function parseAurora(raw) {
+  var reply
+  try {
+    reply = JSON.parse(raw)
+  } catch (e) {
+    return null
+  }
+  if (!isRecord(reply)) return null
+  var a = reply.aurora
+  if (a === null) return { probability: 0, overhead: 0, horizon: 0, ttlSeconds: 0, available: false, stale: false }
+  if (!isRecord(a) || !numberInRange(a.probability, 0, 100) || !numberInRange(a.ttlSeconds, 1, 7200)) return null
+  var probability = round(a.probability, 1)
+  var overhead = optionalPercent(a.overhead, probability)
+  var horizon = optionalPercent(a.horizon, 0)
+  if (overhead === null || horizon === null) return null
+  return {
+    probability: probability,
+    overhead: overhead,
+    horizon: horizon,
+    ttlSeconds: Math.round(a.ttlSeconds),
+    available: true,
+    stale: reply.stale === true
   }
 }
 
@@ -243,6 +277,7 @@ function pointFromEntry(entry) {
     uvIndex: round(details.ultraviolet_index_clear_sky, 1),
     cloudCover: round(details.cloud_area_fraction, 0),
     windSpeed: round(details.wind_speed, 1),
+    windGust: round(details.wind_speed_of_gust, 1),
     windDirection: round(details.wind_from_direction, 0),
     symbol: validSymbol(summary.symbol_code),
     precipitation: round(periodDetails.precipitation_amount, 1),
@@ -261,9 +296,17 @@ function forecastPoints(bundle) {
   return points
 }
 
-function currentCondition(bundle) {
+function currentCondition(bundle, now) {
   var points = forecastPoints(bundle)
-  return points.length ? points[0] : null
+  if (!points.length) return null
+  if (!(now instanceof Date) || isNaN(now.getTime())) return points[0]
+  var currentTime = now.getTime()
+  var chosen = points[0]
+  for (var i = 1; i < points.length; i++) {
+    if (points[i].date.getTime() <= currentTime) chosen = points[i]
+    else break
+  }
+  return chosen
 }
 
 function sunForDate(bundle, dateKey) {
@@ -545,7 +588,7 @@ function unavailableReason(state) {
 function currentReply(state) {
   state = state || {}
   var report = state.report
-  var point = report && state.reportCurrent ? currentCondition(report) : null
+  var point = report && state.reportCurrent ? currentCondition(report, state.now) : null
   if (point && point.temperature !== null) {
     var units = state.units === "imperial" ? "imperial" : "metric"
     var convert = typeof state.convert === "function" ? state.convert : function(value) { return Math.round(value) }
@@ -582,6 +625,7 @@ if (typeof module !== "undefined") {
     parseGeocodingReply: parseGeocodingReply,
     locationCommit: locationCommit,
     parseBundle: parseBundle,
+    parseAurora: parseAurora,
     uvIndex: uvIndex,
     localDateKey: localDateKey,
     forecastPoints: forecastPoints,

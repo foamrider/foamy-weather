@@ -1,7 +1,9 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import "../kit"
 import ".." as Weather
 import "../Model.js" as Model
+import "../WeatherScene.js" as Scene
 import "MockWeather.js" as Mock
 
 // Preview states for the foamy-kit preview harness (see foamy-kit README).
@@ -11,7 +13,7 @@ Item {
   id: preview
   required property QtObject bar
   required property Item anchorItem
-  property var previewStates: ["forecast", "loading-new-location", "stale", "empty", "error", "settings", "settings-search", "settings-automatic", "sky-fog", "sky-overcast-day", "sky-live", "sky-sun", "sky-snow", "sky-night", "sky-storm", "long-text"]
+  property var previewStates: ["forecast", "loading-new-location", "stale", "empty", "error", "settings", "settings-search", "settings-automatic", "sky-fog", "sky-overcast-day", "sky-live", "sky-sun", "sky-snow", "sky-night", "sky-storm", "sky-fjord", "sky-pixel", "long-text"]
   property string previewState: "forecast"
   property int settleMs: 700
   readonly property var popup: previewPopup
@@ -67,6 +69,7 @@ Item {
         }
       },
       "sky-night": {
+        aurora: 32,
         clock: new Date(2026, 9, 30, 22, 0, 0),
         now: {
           symbol: "clearsky_night",
@@ -80,6 +83,25 @@ Item {
           symbol: "heavyrainshowersandthunder_day",
           wind: 18,
           cloud: 100
+        }
+      },
+      "sky-fjord": {
+        theme: "fjord",
+        aurora: 32,
+        clock: new Date(2026, 9, 30, 22, 0, 0),
+        now: {
+          symbol: "clearsky_night",
+          wind: 2,
+          cloud: 0
+        }
+      },
+      "sky-pixel": {
+        theme: "pixel",
+        clock: new Date(2026, 5, 21, 13, 0, 0),
+        now: {
+          symbol: "fair_day",
+          wind: 3,
+          cloud: 20
         }
       }
     })
@@ -96,9 +118,13 @@ Item {
     readonly property var report: preview.previewState === "empty" || preview.previewState === "error" ? null : preview.sample
     readonly property date now: preview.clock
     property int selectedDayIndex: 0
-    readonly property var current: Model.currentCondition(report)
+    readonly property var current: Model.currentCondition(report, now)
     readonly property string units: "metric"
     readonly property bool animations: true
+    readonly property string backgroundTheme: preview.sky && preview.sky.theme ? preview.sky.theme : "aurora"
+    readonly property var aurora: preview.sky && preview.sky.aurora ? ({
+        probability: preview.sky.aurora
+      }) : null
     readonly property var place: preview.sky && preview.sky.place ? preview.sky.place : {
       name: "Bergen",
       latitude: 60.39,
@@ -188,6 +214,10 @@ Item {
     body: Component {
       Weather.WeatherView {
         controller: mock
+        backgroundTheme: mock.backgroundTheme
+        skyClock: mock.now
+        skyLocation: Scene.reportLocation(mock.report, mock.configuredLocationState)
+        aurora: mock.aurora
       }
     }
   }

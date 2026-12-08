@@ -35,7 +35,7 @@ import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-HOSTS = ["api.met.no", "nominatim.openstreetmap.org", "geocoding-api.open-meteo.com"]
+HOSTS = ["api.met.no", "services.swpc.noaa.gov", "nominatim.openstreetmap.org", "geocoding-api.open-meteo.com"]
 PROXY_VARIABLES = [
     "http_proxy",
     "HTTP_PROXY",
@@ -151,11 +151,25 @@ SEARCH = json.dumps(
 )
 
 
+def aurora_body():
+    now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    return json.dumps(
+        {
+            "Observation Time": now_iso,
+            "Forecast Time": now_iso,
+            "Data Format": "[Longitude, Latitude, Aurora]",
+            "coordinates": [[19, 70, 34], [9, 64, 24], [10, 60, 0]],
+        }
+    )
+
+
 def kind_of(path):
     if "/locationforecast/" in path:
         return "forecast"
     if "/sunrise/" in path:
         return "sun"
+    if "/ovation_aurora" in path:
+        return "aurora"
     if path.startswith("/reverse"):
         return "reverse"
     if path.startswith("/v1/search"):
@@ -217,6 +231,7 @@ class Server:
         return {
             "forecast": {"body": forecast_body()},
             "sun": {"body": SUN},
+            "aurora": {"body": aurora_body()},
             "reverse": {"body": "{}"},
             "search": {"body": SEARCH},
         }.get(kind, {"status": 404})

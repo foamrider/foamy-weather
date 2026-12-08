@@ -27,7 +27,7 @@ omarchy plugin add https://github.com/foamrider/foamy-weather.git --enable
 
 1. Left-click the widget and open Settings (the cog, or `s`).
 2. Search for a location and select a result, or turn on **Use location data**.
-3. Choose units, and whether to animate the background.
+3. Choose units, whether to animate the background, and the background theme (**Aurora**, **Fjord**, or **Pixel sky**).
 
 Left-click opens the forecast, middle-click refreshes, and right-click shows a
 summary notification. Select a day to see its hourly forecast.
@@ -41,8 +41,10 @@ IPC: `omarchy-shell foamy.weather open|close|toggle|edit|refresh` (`show` and
 
 The header shows the place, the temperature with the condition and today's
 range, and a strip with wind, humidity, the next hour's precipitation and the
-UV index, over an animated sky drawn from the current MET conditions (clouds
-drift with the wind; calm weather and fog still move slowly).
+UV index, over an animated sky drawn from the current MET conditions and NOAA
+SWPC's live OVATION Prime aurora nowcast (northern/southern lights when the sky
+is dark, clear and geomagnetically active; raindrops splashing along the
+readings strip; and clouds and precipitation moving with the wind direction).
 
 When the location changes, the previous forecast stays visible, labelled with
 its own place, until the new one arrives. The animated sky runs only while the
@@ -104,7 +106,7 @@ network costs one deadline, not four. A cached forecast answers at once.
 ## Settings
 
 Settings live in the widget's entry in `shell.json` (or the `plugins[]` entry,
-for the service). The popup sets the first three; set the others with
+for the service). The popup sets the first four; set the others with
 `omarchy bar set foamy.weather <key> <json> --json`.
 A stored value outside these rules (a string, or out of range) reads as the
 default, as the popup would refuse it.
@@ -114,6 +116,7 @@ default, as the popup would refuse it.
 | `units` | `"metric"` | `"metric"` (°C, km/h, mm) or `"imperial"` (°F, mph, in) |
 | `automaticLocation` | `false` | Use GeoClue for the location instead of the searched place |
 | `animations` | `true` | Animated sky behind the current conditions |
+| `backgroundTheme` | `"aurora"` | `"aurora"`, `"fjord"`, or `"pixel"` |
 | `refreshMinutes` | `30` | Forecast refresh interval, 5–1440 minutes |
 | `locationRefreshMinutes` | `15` | Automatic-location refresh interval, 5–1440 minutes |
 | `requestUserAgent` | `""` | User-Agent for MET Norway and OpenStreetMap requests (printable ASCII, 200 characters); empty or blank uses `foamy-weather (+repository URL)` |
@@ -135,6 +138,11 @@ location restores the stock location.
   used, cached or sent anywhere. OpenStreetMap's Nominatim receives only that
   rounded position, at most once per new place per week, to name it.
 - MET Norway receives coordinates rounded to three decimals (about 100 m).
+- While the popup shows an open night or twilight sky at `|latitude| >= 35°`,
+  NOAA SWPC (`services.swpc.noaa.gov`) is queried for its global OVATION Prime
+  grid (`ovation_aurora_latest.json`, refreshed at most every 15 minutes with
+  `If-Modified-Since`, 2 MiB and 8-second limits). No coordinates are sent to
+  NOAA; visibility is evaluated locally against the cached grid.
 - Coordinates and searched place names reach the helper through stdin, never
   process arguments. Cache names use opaque hashes; caches are owner-only.
   The current automatic position is kept in `$XDG_RUNTIME_DIR` only; without
@@ -226,6 +234,7 @@ the plugin directory are retained unless you remove them separately.
 ## License
 
 Weather: [MET Norway](https://www.met.no/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Aurora nowcast: [NOAA Space Weather Prediction Center](https://www.swpc.noaa.gov/) (OVATION Prime, public domain).
 Search: [Open-Meteo](https://open-meteo.com/) / GeoNames.
 Automatic location names: [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
 
@@ -256,7 +265,7 @@ kit/native/build-native.sh . --verify  # clean rebuild, byte-identical
 ```
 
 The animated sky's shaders are compiled: after changing `shaders/*.frag` or
-`*.vert`, run `scripts/build-atmosphere.sh` (needs Qt's `qsb`) and commit the
+`*.vert`, run `scripts/build-shaders.sh` (needs Qt's `qsb`) and commit the
 `.qsb` files.
 
 The tests (Python 3, Node, `openssl` and qemu-user for AArch64; development

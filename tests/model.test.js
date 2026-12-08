@@ -103,17 +103,42 @@ test("bundle", () => {
   const good = bundle.forecast.properties.timeseries[0]
   for (const bad of [null, {}, { ...good, time: null }, { ...good, time: "2026-02-30T06:00:00Z" },
     { ...good, data: { instant: { details: { air_temperature: "12" } } } },
+    { ...good, data: { instant: { details: { air_temperature: 12, wind_speed_of_gust: "9" } } } },
     { ...good, data: { instant: good.data.instant, next_6_hours: { details: { precipitation_amount: {} } } } }]) {
     const forecast = { ...bundle.forecast, properties: { timeseries: [good, bad] } }
     assert.equal(Model.parseBundle(JSON.stringify({ ...bundle, forecast })), null, JSON.stringify(bad))
   }
   assert.ok(parsed)
   assert.equal(Model.parseBundle('{"forecast":{}}'), null)
+  assert.deepEqual(Model.parseAurora('{"aurora":{"probability":24.64,"overhead":18.2,"horizon":24.64,"ttlSeconds":7200},"stale":false}'), {
+    probability: 24.6,
+    overhead: 18.2,
+    horizon: 24.6,
+    ttlSeconds: 7200,
+    available: true,
+    stale: false
+  })
+  assert.deepEqual(Model.parseAurora('{"aurora":null,"stale":false}'), {
+    probability: 0,
+    overhead: 0,
+    horizon: 0,
+    ttlSeconds: 0,
+    available: false,
+    stale: false
+  })
+  for (const bad of ["", "{broken", "null", "[]", "{}", '{"aurora":[]}', '{"aurora":{}}',
+    '{"aurora":{"probability":"25","ttlSeconds":7200}}', '{"aurora":{"probability":25,"overhead":"10","ttlSeconds":7200}}',
+    '{"aurora":{"probability":25,"overhead":-1,"ttlSeconds":7200}}', '{"aurora":{"probability":25,"horizon":101,"ttlSeconds":7200}}',
+    '{"aurora":{"probability":25}}', '{"aurora":{"probability":25,"ttlSeconds":0}}', '{"aurora":{"probability":25,"ttlSeconds":0.2}}', '{"aurora":{"probability":25,"ttlSeconds":7201}}',
+    '{"aurora":{"probability":-1,"ttlSeconds":7200}}', '{"aurora":{"probability":101,"ttlSeconds":7200}}']) {
+    assert.equal(Model.parseAurora(bad), null, bad)
+  }
 })
 
 test("current readings", () => {
   const current = Model.currentCondition(parsed)
   assert.equal(current.temperature, 11.4)
+  assert.equal(current.windGust, null)
   assert.equal(current.uvIndex, 2.4)
   assert.equal(Model.uvIndex(current.uvIndex), "2.4")
   assert.equal(Model.uvIndex(null), "—")
@@ -122,6 +147,29 @@ test("current readings", () => {
   assert.equal(Model.iconForSymbol(current.symbol), "\u{f0590}")
   assert.equal(Model.descriptionForSymbol("partlycloudy_day"), "Partly cloudy")
   assert.equal(Model.windDirection(current.windDirection), "SV")
+
+  // As the clock crosses into a later forecast hour before the next fetch,
+  // currentCondition and currentReply advance to the active slot.
+  const midday = Model.currentCondition(parsed, new Date("2026-08-21T11:30:00Z"))
+  assert.equal(midday.symbol, "partlycloudy_day")
+  assert.equal(midday.temperature, 15.7)
+  assert.equal(Model.currentCondition(parsed, new Date("2026-08-21T05:00:00Z")).temperature, 11.4)
+  const afterEnd = Model.currentCondition(parsed, new Date("2026-09-01T00:00:00Z"))
+  assert.equal(afterEnd.temperature, 14.1, "stale forecasts hold the latest known slot instead of rewinding to the first")
+  const reply = Model.currentReply({
+    report: Object.assign({ locationName: "Oslo" }, parsed),
+    reportCurrent: true,
+    units: "metric",
+    now: new Date("2026-08-21T11:30:00Z"),
+    hasCoordinates: true,
+    networkConnected: true
+  })
+  assert.equal(reply.code, "partlycloudy_day")
+  assert.equal(reply.temperature, 16)
+
+  const gustEntry = entry("2026-08-21T06:00:00Z", 12, "fair_day")
+  gustEntry.data.instant.details.wind_speed_of_gust = 9.44
+  assert.equal(Model.currentCondition({ forecast: { properties: { timeseries: [gustEntry] } } }).windGust, 9.4)
 })
 
 test("symbol codes are validated and unknown or prototype keys fall back safely", () => {

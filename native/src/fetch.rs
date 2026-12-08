@@ -28,7 +28,7 @@ pub fn main(args: &[OsString]) -> ExitCode {
 
 /// Two `\n`-terminated lines from stdin, read without waiting for EOF
 /// (the script's two `read -r`).
-fn read_two_lines(input: &mut impl Read) -> Option<(String, String)> {
+pub(crate) fn read_two_lines(input: &mut impl Read) -> Option<(String, String)> {
     let mut data = Vec::new();
     let mut byte = [0u8; 1];
     let mut lines = 0;
@@ -134,6 +134,7 @@ fn valid_forecast_entry(row: &Value) -> bool {
             "ultraviolet_index_clear_sky",
             "cloud_area_fraction",
             "wind_speed",
+            "wind_speed_of_gust",
             "wind_from_direction",
         ]
         .iter()
@@ -191,7 +192,7 @@ fn migrate(target: &Path, legacy: &[PathBuf], limit: usize, valid: impl Fn(&[u8]
 
 /// The Last-Modified the script would put in curl's config: an HTTP date
 /// of the plain characters only.
-fn plain_date(text: &str) -> Option<&str> {
+pub(crate) fn plain_date(text: &str) -> Option<&str> {
     (!text.is_empty()
         && text.len() <= 64
         && text
@@ -202,12 +203,18 @@ fn plain_date(text: &str) -> Option<&str> {
 
 /// The script's `save_meta`: MET's Expires (future, at most six hours
 /// ahead) and Last-Modified (`fallback` when the reply has none).
-fn save_meta(path: &Path, response: &http::Response, fallback: &str, now: i64) {
+pub(crate) fn save_meta_capped(
+    path: &Path,
+    response: &http::Response,
+    fallback: &str,
+    now: i64,
+    max_age: i64,
+) {
     let expires = response
         .header("expires")
         .and_then(util::http_date)
         .filter(|&e| e > now)
-        .map(|e| e.min(now + EXPIRES_MAX_AGE).to_string())
+        .map(|e| e.min(now + max_age).to_string())
         .unwrap_or_default();
     let last_modified = response
         .header("last-modified")
@@ -215,6 +222,10 @@ fn save_meta(path: &Path, response: &http::Response, fallback: &str, now: i64) {
         .unwrap_or(fallback);
     let last_modified = plain_date(last_modified).unwrap_or("");
     let _ = util::write_private(path, format!("{expires}\n{last_modified}\n").as_bytes());
+}
+
+fn save_meta(path: &Path, response: &http::Response, fallback: &str, now: i64) {
+    save_meta_capped(path, response, fallback, now, EXPIRES_MAX_AGE);
 }
 
 enum Download {
