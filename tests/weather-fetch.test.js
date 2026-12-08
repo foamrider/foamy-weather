@@ -655,46 +655,80 @@ test("sun caches older than eight days are pruned after the reply", async t => {
   assert.ok(names.includes(path.basename(other)), "only sun caches are pruned");
 });
 
-test("aurora caches NOAA OVATION globally, evaluates horizon visibility and expires stale space weather", async t => {
+test("aurora caches NOAA OVATION globally, isolates User-Agent, honours the 15m floor and preserves valid caches", async t => {
   const f = await fixture(t);
   const lastModified = "Mon, 07 Dec 2026 18:30:00 GMT";
+  const shortExpires = new Date(Date.now() + 60 * 1000).toUTCString();
   f.responses.aurora.gzip = true;
-  f.responses.aurora.headers = { "Last-Modified": lastModified };
+  f.responses.aurora.headers = { "Last-Modified": lastModified, Expires: shortExpires };
 
   // Tromsø sees overhead aurora; Mjøndalen (60°N, 10°E) sees the 63°N curtain on its northern horizon
   // from the same cached download; a quiet mid-latitude location (48°N, 10°E) reads 0.
-  const tromso = await f.runAurora("69.65\n18.96\n");
+  const tromso = await f.runAurora("69.65\n18.96\n", false, { MET_WEATHER_USER_AGENT: "personal@example.test" });
   assert.equal(tromso.stale, false);
   assert.ok(tromso.aurora.overhead > 20 && tromso.aurora.probability >= tromso.aurora.overhead);
+  assert.ok(tromso.aurora.ttlSeconds > 7000 && tromso.aurora.ttlSeconds <= 7200);
+  assert.equal(f.auroraHeaders[0]["user-agent"], "foamy-weather (+https://github.com/foamrider/foamy-weather)",
+    "MET_WEATHER_USER_AGENT must never leak to NOAA");
   const mjondalen = await f.runAurora("60.0\n10.0\n");
-  assert.deepEqual(mjondalen, { aurora: { probability: 10, overhead: 0, horizon: 10 }, stale: false });
+  assert.equal(mjondalen.stale, false);
+  assert.equal(mjondalen.aurora.probability, 10);
+  assert.equal(mjondalen.aurora.overhead, 0);
+  assert.equal(mjondalen.aurora.horizon, 10);
   const quiet = await f.runAurora("48.0\n10.0\n");
-  assert.deepEqual(quiet, { aurora: { probability: 0, overhead: 0, horizon: 0 }, stale: false });
-  assert.deepEqual(f.requests, ["aurora"], "all cities share one global OVATION cache");
+  assert.equal(quiet.aurora.probability, 0);
+
+  // Even when NOAA sent a 60-second Expires (expired 4 minutes ago on a 5-minute-old cache),
+  // the 15-minute floor keeps automatic requests cached without re-downloading.
+  const ovationPath = path.join(f.cache, "ovation-aurora.json");
+  const ovationMetaPath = path.join(f.cache, "ovation-aurora.meta");
+  const fiveMinAgo = new Date(Date.now() - 5 * 60 * 1000);
+  await fs.utimes(ovationPath, fiveMinAgo, fiveMinAgo);
+  await fs.writeFile(ovationMetaPath, `${Math.floor(fiveMinAgo.getTime() / 1000) + 60}\n${lastModified}\n`);
+  const cachedFloor = await f.runAurora("60.0\n10.0\n");
+  assert.equal(cachedFloor.stale, false);
+  assert.equal(cachedFloor.aurora.probability, 10);
+  assert.deepEqual(f.requests, ["aurora"], "a short 60s upstream Expires does not defeat the 15m automatic floor");
 
   // Revalidates with If-Modified-Since when older than 15 minutes; 304 renews without re-downloading.
-  const ovationPath = path.join(f.cache, "ovation-aurora.json");
   const twentyMinAgo = new Date(Date.now() - 20 * 60 * 1000);
   await fs.utimes(ovationPath, twentyMinAgo, twentyMinAgo);
+  await fs.writeFile(ovationMetaPath, `${Math.floor(twentyMinAgo.getTime() / 1000) + 60}\n${lastModified}\n`);
   f.responses.aurora = { body: "", notModified: true, lastModified };
   const renewed = await f.runAurora("60.0\n10.0\n");
   assert.equal(renewed.stale, false);
   assert.equal(renewed.aurora.probability, 10);
   assert.equal(f.auroraHeaders[1]["if-modified-since"], lastModified);
 
-  // Within the 2-hour nowcast window, a 503 falls back to the cached OVATION grid with stale: true;
-  // past 2 hours, it expires to aurora: null so old solar storms never linger overnight.
+  // An HTTP 200 carrying an expired model timestamp (> 3 hours old) must not overwrite a usable cached grid.
+  const originalCache = await fs.readFile(ovationPath, "utf8");
   await fs.utimes(ovationPath, twentyMinAgo, twentyMinAgo);
+  const stalledIso = new Date(Date.now() - 4 * 3600 * 1000).toISOString();
+  f.responses.aurora = {
+    body: JSON.stringify({
+      "Observation Time": stalledIso,
+      "Forecast Time": stalledIso,
+      coordinates: [[19, 70, 80]]
+    })
+  };
+  const preserved = await f.runAurora("60.0\n10.0\n", true);
+  assert.equal(preserved.stale, true, "an expired model HTTP 200 falls back to the valid cached grid");
+  assert.equal(preserved.aurora.probability, 10);
+  assert.ok(preserved.aurora.ttlSeconds <= 6100, "stale fallback reports remaining TTL rather than a fresh 2 hours");
+  assert.equal(await fs.readFile(ovationPath, "utf8"), originalCache, "expired HTTP 200 must not clobber ovation-aurora.json");
+
+  // Within the 2-hour nowcast window, a 503 also falls back to the cached OVATION grid with stale: true;
+  // past 2 hours, it expires to aurora: null so old solar storms never linger overnight.
   f.responses.aurora = { body: "{}", status: 503 };
   const fallback = await f.runAurora("60.0\n10.0\n", true);
-  assert.deepEqual(fallback, { aurora: { probability: 10, overhead: 0, horizon: 10 }, stale: true });
+  assert.equal(fallback.stale, true);
+  assert.equal(fallback.aurora.probability, 10);
 
   const threeHoursAgo = new Date(Date.now() - 3 * 3600 * 1000);
   await fs.utimes(ovationPath, threeHoursAgo, threeHoursAgo);
   assert.deepEqual(await f.runAurora("60.0\n10.0\n", true), { aurora: null, stale: false });
 
-  // Upstream JSON whose own Forecast Time stalled > 3 hours ago is also refused even on HTTP 200.
-  const stalledIso = new Date(Date.now() - 4 * 3600 * 1000).toISOString();
+  // With no usable cache left, an expired-model HTTP 200 answers aurora: null without caching it.
   f.responses.aurora = {
     body: JSON.stringify({
       "Observation Time": stalledIso,

@@ -157,7 +157,7 @@ vec3 drawSunbeams(vec3 col, vec2 px, vec2 sunCenter, vec3 sunCol, float coreR, f
     vec2 rel = px - sunCenter;
     float dist = length(rel);
     float outerR = max(w * 0.56, coreR * 4.0);
-    if (rel.y < -12.0 || dist >= outerR) {
+    if (rel.y < -12.0 || dist <= coreR * 0.75 || dist >= outerR) {
         return col;
     }
     float beamVis = (1.0 - smoothstep(0.20, 0.44, u_cover)) * (1.0 - sunset * 0.35);
@@ -553,7 +553,7 @@ void main() {
         }
         if (ppx.y >= treeTop) {
             vec3 pineBase = light
-                ? mix(u_surface.rgb, rgb(104.0, 132.0, 174.0), 0.74)
+                ? mix(u_surface.rgb, rgb(66.0, 96.0, 140.0), 0.80)
                 : mix(u_surface.rgb, rgb(14.0, 19.0, 33.0), 0.82);
             vec3 pineCol = mix(s2, pineBase, 0.80);
             if (ppx.y >= ridgeY + 2.0) {
@@ -698,7 +698,7 @@ void main() {
         if (night > 0.35) {
             float nightGate = smoothstep(0.35, 0.65, night);
             if (starClear > 0.01 && px.y < h * 0.60) {
-                vec3 starCol = rgb(240.0, 248.0, 255.0);
+                vec3 starCol = light ? rgb(38.0, 64.0, 114.0) : rgb(240.0, 248.0, 255.0);
                 for (int i = 0; i < 26; ++i) {
                     float fi = float(i);
                     vec2 sPos = vec2(hash(fi * 17.3) * w, hash(fi * 23.9) * h * 0.54);
@@ -787,7 +787,7 @@ void main() {
         // 3 Parallax Nordic Fjord Mountain Ridges + Valley Mist weaving between them.
         float nx = px.x / w;
         vec3 ridgeAnchor = light
-            ? mix(u_surface.rgb, rgb(120.0, 148.0, 192.0), 0.72)
+            ? mix(u_surface.rgb, rgb(76.0, 106.0, 152.0), 0.78)
             : mix(u_surface.rgb, rgb(16.0, 22.0, 38.0), 0.78);
         vec3 farCol = mix(s2, ridgeAnchor, light ? 0.44 : 0.54);
         vec3 midCol = mix(s2, ridgeAnchor, light ? 0.68 : 0.76);
@@ -830,7 +830,7 @@ void main() {
         if (night > 0.35) {
             float nightGate = smoothstep(0.35, 0.65, night);
             if (starClear > 0.01) {
-                vec3 starCol = rgb(240.0, 248.0, 255.0);
+                vec3 starCol = light ? rgb(38.0, 64.0, 114.0) : rgb(240.0, 248.0, 255.0);
                 for (int i = 0; i < 34; ++i) {
                     float fi = float(i);
                     vec2 sPos = vec2(hash(fi * 13.1) * w, hash(fi * 29.7) * h * 0.75);

@@ -3,6 +3,7 @@ import QtQuick
 import "../kit"
 import ".." as Weather
 import "../Model.js" as Model
+import "../WeatherScene.js" as Scene
 import "MockWeather.js" as Mock
 
 // Preview states for the foamy-kit preview harness (see foamy-kit README).
@@ -214,6 +215,8 @@ Item {
       Weather.WeatherView {
         controller: mock
         backgroundTheme: mock.backgroundTheme
+        skyClock: mock.now
+        skyLocation: Scene.reportLocation(mock.report, mock.configuredLocationState)
         aurora: mock.aurora
       }
     }

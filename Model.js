@@ -179,6 +179,15 @@ function parseBundle(raw) {
   }
 }
 
+function numberInRange(value, minimum, maximum) {
+  return typeof value === "number" && isFinite(value) && value >= minimum && value <= maximum
+}
+
+function optionalPercent(value, fallback) {
+  if (value == null) return fallback
+  return numberInRange(value, 0, 100) ? round(value, 1) : null
+}
+
 function parseAurora(raw) {
   var reply
   try {
@@ -188,17 +197,17 @@ function parseAurora(raw) {
   }
   if (!isRecord(reply)) return null
   var a = reply.aurora
-  if (a === null) return { probability: 0, overhead: 0, horizon: 0, available: false, stale: false }
-  if (!isRecord(a) || typeof a.probability !== "number" || !isFinite(a.probability)) return null
-  if (!optionalNumber(a.overhead) || !optionalNumber(a.horizon)) return null
+  if (a === null) return { probability: 0, overhead: 0, horizon: 0, ttlSeconds: 0, available: false, stale: false }
+  if (!isRecord(a) || !numberInRange(a.probability, 0, 100) || !numberInRange(a.ttlSeconds, 1e-6, 7200)) return null
   var probability = round(a.probability, 1)
-  var overhead = round(a.overhead, 1)
-  var horizon = round(a.horizon, 1)
-  if (probability === null || probability < 0 || probability > 100) return null
+  var overhead = optionalPercent(a.overhead, probability)
+  var horizon = optionalPercent(a.horizon, 0)
+  if (overhead === null || horizon === null) return null
   return {
     probability: probability,
-    overhead: overhead !== null && overhead >= 0 && overhead <= 100 ? overhead : probability,
-    horizon: horizon !== null && horizon >= 0 && horizon <= 100 ? horizon : 0,
+    overhead: overhead,
+    horizon: horizon,
+    ttlSeconds: Math.round(a.ttlSeconds),
     available: true,
     stale: reply.stale === true
   }
@@ -292,7 +301,6 @@ function currentCondition(bundle, now) {
   if (!points.length) return null
   if (!(now instanceof Date) || isNaN(now.getTime())) return points[0]
   var currentTime = now.getTime()
-  if (currentTime > points[points.length - 1].date.getTime() + 6 * 60 * 60 * 1000) return points[0]
   var chosen = points[0]
   for (var i = 1; i < points.length; i++) {
     if (points[i].date.getTime() <= currentTime) chosen = points[i]

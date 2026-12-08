@@ -36,15 +36,18 @@ function timer() {
 }
 
 function fixture() {
-  return controller({ networkReady: false, loading: false, retries: 0, retryTimer: timer(),
+  return controller({ networkReady: false, loading: false, retries: 0, retryTimer: timer(), locationRetryTimer: timer(),
+    Qt: { callLater: fn => fn() },
+    now: new Date("2026-12-15T22:00:00Z"), nextAuroraAutoMs: 0, aurora: null,
     report: {cached:true}, hasCoordinates:true, configuredLocationState:{latitude:12,longitude:34},
     weatherProc:{running:false}, locationProc:{running:false}, auroraProc:{running:false},
     auroraWanted:false, skyLocation:{latitude:69.65,longitude:18.96}, auroraGeneration:0,
     auroraProcGeneration:0, auroraProcLocation:null, auroraProcInput:"", auroraInFlight:false, auroraRestart:false,
     pluginDir:"/fixture", helperUnavailable:false, FoamyNative, requestUserAgent:"", preferencesReady:true,
     automaticLocation:true, weatherGeneration:0, locationGeneration:0, coordinateQuery:"12,34",
-    configuredLocation:"Example", errorMessage:"", errorValues:[], Model,
-  }, ["forecastCommand", "auroraCommand", "refresh", "refreshForecast", "refreshAurora", "resolveLocation", "scheduleRetry", "setError", "finishWeather"]);
+    configuredLocation:"Example", errorMessage:"", errorValues:[], dynamicLocationError:"", dynamicLocationErrorValues:[], Model,
+  }, ["forecastCommand", "auroraCommand", "currentMs", "tickClock", "handleSkyQueryChanged", "completeAuroraProc", "helperExited",
+      "refresh", "refreshForecast", "refreshAurora", "finishAurora", "resolveLocation", "scheduleRetry", "setError", "finishWeather"]);
 }
 test("offline refresh preserves cached weather and starts no remote helper", () => {
   const c = fixture(); c.refresh(true); c.resolveLocation(true);
@@ -61,10 +64,60 @@ test("forecast and location requests resume after readiness and do not overlap t
   assert.equal(c.weatherProc.requestInput, "12\n34\n");
   assert.equal(c.weatherProc.stdinEnabled, true);
   assert.equal(c.auroraProc.running, false, "aurora stays idle without open night sky demand");
-  c.auroraWanted = true; c.refresh(true);
+  c.auroraWanted = true; c.requestUserAgent = "contact@example.test";
+  assert.deepEqual(Array.from(c.forecastCommand(false)).slice(0, 2), ["env", "MET_WEATHER_USER_AGENT=contact@example.test"]);
+  c.refresh(true);
   assert.equal(c.auroraProc.running, true);
-  assert.deepEqual(Array.from(c.auroraProc.command), Array.from(FoamyNative.command("/fixture", "foamy-weather-helper", ["aurora", "--force"])));
+  assert.deepEqual(Array.from(c.auroraProc.command), Array.from(FoamyNative.command("/fixture", "foamy-weather-helper", ["aurora", "--force"])),
+    "NOAA never receives a custom MET/OpenStreetMap requestUserAgent");
   assert.equal(c.auroraProcInput, "69.65\n18.96\n");
+});
+test("aurora cancels and restarts on skyQuery change, clears on non-zero exit, bounds 15m failure retries, and expires", () => {
+  const c = fixture();
+  c.networkReady = true;
+  c.auroraWanted = true;
+  c.refreshAurora(false);
+  assert.equal(c.auroraProc.running, true);
+  assert.equal(c.auroraProcGeneration, 0);
+  // Location changes while the first request is in flight: cancel, drop stale output, and restart for the new city.
+  c.skyLocation = { latitude: 60.39, longitude: 5.32 };
+  c.handleSkyQueryChanged();
+  assert.equal(c.auroraGeneration, 1);
+  assert.equal(c.auroraProc.running, false);
+  c.completeAuroraProc(0, '{"aurora":{"probability":40,"overhead":40,"horizon":0,"ttlSeconds":7200},"stale":false}');
+  assert.equal(c.aurora, null, "stale generation aurora reply is dropped");
+  assert.equal(c.auroraProc.running, true, "auroraRestart starts the queued request for the new location");
+  assert.equal(c.auroraProcGeneration, 1);
+  assert.equal(c.auroraProcInput, "60.39\n5.32\n");
+
+  // Active request succeeds: stamps fetchedAt and validUntil.
+  c.auroraProc.running = false;
+  c.completeAuroraProc(0, '{"aurora":{"probability":22.5,"overhead":10,"horizon":22.5,"ttlSeconds":3600},"stale":false}');
+  assert.deepEqual({ ...c.aurora }, {
+    probability: 22.5,
+    fetchedAt: c.now.getTime(),
+    validUntil: c.now.getTime() + 3600 * 1000,
+    latitude: 60.39,
+    longitude: 5.32
+  });
+  assert.equal(c.nextAuroraAutoMs, 0);
+
+  // Non-zero exit on a subsequent refresh clears the previous reading and enforces the 15-minute automatic cooldown.
+  c.refreshAurora(false);
+  assert.equal(c.auroraProc.running, true);
+  c.auroraProc.running = false;
+  c.completeAuroraProc(1, "");
+  assert.equal(c.aurora, null, "non-zero helper exit clears previous aurora reading");
+  c.refreshAurora(false);
+  assert.equal(c.auroraProc.running, false, "failed automatic attempt enforces 15-minute cooldown across popup reopens");
+  c.refreshAurora(true);
+  assert.equal(c.auroraProc.running, true, "manual forced refresh bypasses the automatic cooldown");
+  c.auroraProc.running = false;
+  c.completeAuroraProc(0, '{"aurora":{"probability":18,"overhead":18,"horizon":0,"ttlSeconds":10},"stale":false}');
+  assert.ok(c.aurora !== null);
+  c.aurora.validUntil = Date.now() - 1000;
+  c.tickClock();
+  assert.equal(c.aurora, null, "tickClock clears an expired in-memory aurora reading");
 });
 test("forecast retry bursts are bounded with increasing delays", () => {
   const c = fixture(); c.networkReady = true;
@@ -82,10 +135,11 @@ test("a missing helper (exit 127) is reported once and nothing retries", () => {
   const c = controller({ networkReady: true, loading: true, retries: 0, retryTimer: timer(), locationRetryTimer: timer(),
     helperUnavailable: false, FoamyNative, errorMessage: "", errorValues: [], dynamicLocationError: "",
     dynamicLocationErrorValues: [], weatherProc: { running: false }, hasCoordinates: true, automaticLocation: true,
+    now: new Date("2026-12-15T22:00:00Z"), nextAuroraAutoMs: 0, aurora: null,
     locationProc: { running: false }, auroraProc: { running: false }, auroraWanted: false, skyLocation: null,
     configuredLocationState: { latitude: 12, longitude: 34 }, pluginDir: "/fixture",
     requestUserAgent: "", weatherGeneration: 0, locationGeneration: 0, Model },
-    ["helperExited", "setError", "refresh", "refreshForecast", "refreshAurora", "resolveLocation", "finishWeather", "scheduleRetry"]);
+    ["helperExited", "currentMs", "setError", "refresh", "refreshForecast", "refreshAurora", "resolveLocation", "finishWeather", "scheduleRetry"]);
   assert.equal(c.helperExited(1), false);
   assert.equal(c.helperUnavailable, false);
   c.finishWeather("", 0, "12,34", "");

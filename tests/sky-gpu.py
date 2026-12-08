@@ -300,7 +300,7 @@ ShellRoot {
           rep.query = "60.39,5.32"
           shell.viewMock.report = rep
           shell.viewMock.current = Model.currentCondition(rep, shell.viewMock.now)
-          shell.viewItem = Qt.createQmlObject('import QtQuick; import "plugin" as W; W.WeatherView { width: 560; height: 480; controller: shell.viewMock; backgroundTheme: shell.viewMock.backgroundTheme }', shell.win.contentItem)
+          shell.viewItem = Qt.createQmlObject('import QtQuick; import "plugin" as W; W.WeatherView { width: 560; height: 480; controller: shell.viewMock; backgroundTheme: shell.viewMock.backgroundTheme; skyClock: shell.viewMock.now; skyLocation: ({ latitude: 60.39, longitude: 5.32 }) }', shell.win.contentItem)
         }
         break
       case 63:

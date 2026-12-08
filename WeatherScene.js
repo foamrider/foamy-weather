@@ -42,8 +42,18 @@ function reportLocation(report, fallback) {
   return hasCoordinates(place) ? place : (fallback || null)
 }
 
-function auroraProbability(aurora, location, validCoords) {
-  if (!aurora || typeof aurora !== "object" || aurora.available === false) return 0
+function auroraValidAt(aurora, now) {
+  var hasExpiry = typeof aurora.validUntil === "number" || typeof aurora.fetchedAt === "number"
+  if (!hasExpiry) return true
+  if (!(now instanceof Date) || !isFinite(now.getTime())) return false
+  var ms = now.getTime()
+  if (typeof aurora.validUntil === "number" && (!isFinite(aurora.validUntil) || ms > aurora.validUntil)) return false
+  if (typeof aurora.fetchedAt === "number" && (!isFinite(aurora.fetchedAt) || ms < aurora.fetchedAt - 60000 || ms - aurora.fetchedAt > 7200000)) return false
+  return true
+}
+
+function auroraProbability(aurora, location, validCoords, now) {
+  if (!aurora || typeof aurora !== "object" || aurora.available === false || !auroraValidAt(aurora, now)) return 0
   var tagged = typeof aurora.latitude === "number" || typeof aurora.longitude === "number"
   if (tagged && (!validCoords || !hasCoordinates(aurora)
       || Math.abs(aurora.latitude - location.latitude) > 0.05
@@ -133,7 +143,7 @@ function conditions(current, now, location, aurora) {
   // poleward viewing horizon). Quiet or unknown space weather renders 0.
   var darkness = smoothstep(0.01, -0.13, sunElevation)
   var clearSky = (1 - smoothstep(0.18, 0.78, cover)) * (1 - smoothstep(0.30, 0.85, haze))
-  var ovation = auroraProbability(aurora, location, validCoords)
+  var ovation = auroraProbability(aurora, location, validCoords, now)
   var geomagnetic = ovation >= 3 ? smoothstep(3, 35, ovation) : 0
   return {
     available: available,

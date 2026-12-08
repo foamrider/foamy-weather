@@ -60,7 +60,7 @@ fn format_num(value: f64) -> String {
 /// Parses an ISO 8601 / NOAA SWPC UTC timestamp (`YYYY-MM-DD[T ]HH:MM[:SS][.fff][Z|±HH:MM]`).
 fn utc_timestamp(text: &str) -> Option<i64> {
     let text = text.trim();
-    if text.len() < 16 || text.len() > 40 {
+    if !(16..=40).contains(&text.len()) || !text.is_ascii() {
         return None;
     }
     let (date_part, rest) = text
@@ -92,8 +92,15 @@ fn utc_timestamp(text: &str) -> Option<i64> {
             };
             let digits = &right[1..];
             let (zh, zm): (i64, i64) = if let Some((h, m)) = digits.split_once(':') {
+                if h.len() != 2
+                    || m.len() != 2
+                    || !h.bytes().all(|b| b.is_ascii_digit())
+                    || !m.bytes().all(|b| b.is_ascii_digit())
+                {
+                    return None;
+                }
                 (h.parse().ok()?, m.parse().ok()?)
-            } else if digits.len() == 4 {
+            } else if digits.len() == 4 && digits.bytes().all(|b| b.is_ascii_digit()) {
                 (digits[..2].parse().ok()?, digits[2..].parse().ok()?)
             } else {
                 return None;
@@ -233,11 +240,15 @@ enum Download {
     Failed,
 }
 
-fn download_ovation(user_agent: &str, last_modified: Option<&str>) -> Download {
+fn valid_model_time(grid: &OvationGrid, now: i64) -> bool {
+    (now - grid.model_time).abs() <= MODEL_TIME_WINDOW
+}
+
+fn download_ovation(last_modified: Option<&str>) -> Download {
     let request = Request {
         host: HOST,
         target: TARGET,
-        user_agent,
+        user_agent: util::DEFAULT_USER_AGENT,
         if_modified_since: last_modified,
         connect_timeout: CONNECT_TIMEOUT,
         timeout: OVATION_TIMEOUT,
@@ -246,8 +257,8 @@ fn download_ovation(user_agent: &str, last_modified: Option<&str>) -> Download {
     match http::get(&request) {
         Ok(response) if response.status == 304 => Download::NotModified(response),
         Ok(response) => match parse_ovation(&response.body) {
-            Some(grid) => Download::Fresh(response, grid),
-            None => Download::Failed,
+            Some(grid) if valid_model_time(&grid, util::now()) => Download::Fresh(response, grid),
+            _ => Download::Failed,
         },
         Err(
             Error::Unsupported
@@ -267,7 +278,6 @@ fn run(args: &[OsString]) -> String {
     let force = match args {
         [] => false,
         [mode] if mode == "--force" => true,
-        [mode] if mode.is_empty() => false,
         _ => return null_reply(),
     };
     let Some((lat_raw, lon_raw)) = read_two_lines(&mut std::io::stdin().lock()) else {
@@ -284,13 +294,15 @@ fn run(args: &[OsString]) -> String {
     let cache_path = root.join("ovation-aurora.json");
     let meta_path = root.join("ovation-aurora.meta");
 
-    let user_agent = util::user_agent("MET_WEATHER_USER_AGENT");
     let cache_max_age = util::env_seconds("MET_WEATHER_AURORA_CACHE_MAX_AGE", 900);
     let force_min_age = util::env_seconds("MET_WEATHER_FORCE_MIN_AGE", 60);
     let now = util::now();
 
-    let cached_entry = util::read_regular(&cache_path, OVATION_MAX_BYTES as u64)
-        .and_then(|c| parse_ovation(&c.data).map(|grid| (c, grid)));
+    let cached_entry = util::read_regular(&cache_path, OVATION_MAX_BYTES as u64).and_then(|c| {
+        parse_ovation(&c.data)
+            .filter(|grid| valid_model_time(grid, now))
+            .map(|grid| (c, grid))
+    });
 
     let mut fresh = false;
     let mut cached_age = i64::MAX;
@@ -309,31 +321,31 @@ fn run(args: &[OsString]) -> String {
         cached_last_modified = plain_date(lines.next().unwrap_or(""))
             .unwrap_or("")
             .to_string();
+        // NOAA's CDN can advertise a 1-minute Expires on a 30-40 minute forecast;
+        // enforce cache_max_age as a floor for automatic requests.
         fresh = if age < 0 {
             false
         } else if force {
             age < force_min_age
-        } else if let Some(expires) = expires {
-            now < expires
         } else {
-            age < cache_max_age
+            age < cache_max_age || expires.is_some_and(|e| now < e)
         };
     }
 
     let mut stale = false;
     let active_grid = if fresh {
-        cached_entry.map(|(_, grid)| grid)
+        cached_entry.map(|(_, grid)| (grid, cached_age.max(0)))
     } else {
         let validator = (cached_entry.is_some()
             && (0..=STALE_FILE_MAX_AGE).contains(&cached_age)
             && !cached_last_modified.is_empty())
         .then_some(cached_last_modified.as_str());
-        match download_ovation(&user_agent, validator) {
+        match download_ovation(validator) {
             Download::Fresh(response, grid) => {
                 if util::write_private(&cache_path, &response.body).is_ok() {
                     save_meta_capped(&meta_path, &response, "", util::now(), EXPIRES_MAX_AGE);
                 }
-                Some(grid)
+                Some((grid, 0))
             }
             Download::NotModified(response) if cached_entry.is_some() => {
                 let _ = util::set_times(&cache_path, None);
@@ -344,12 +356,12 @@ fn run(args: &[OsString]) -> String {
                     util::now(),
                     EXPIRES_MAX_AGE,
                 );
-                cached_entry.map(|(_, grid)| grid)
+                cached_entry.map(|(_, grid)| (grid, 0))
             }
             Download::NotModified(_) | Download::Failed => {
                 if (0..=STALE_FILE_MAX_AGE).contains(&cached_age) {
                     stale = true;
-                    cached_entry.map(|(_, grid)| grid)
+                    cached_entry.map(|(_, grid)| (grid, cached_age.max(0)))
                 } else {
                     None
                 }
@@ -358,14 +370,20 @@ fn run(args: &[OsString]) -> String {
     };
 
     let eval_now = util::now();
-    let Some(grid) = active_grid.filter(|g| (eval_now - g.model_time).abs() <= MODEL_TIME_WINDOW)
-    else {
+    let Some((grid, used_age)) = active_grid.filter(|(g, _)| valid_model_time(g, eval_now)) else {
         return null_reply();
     };
+    let file_ttl = (STALE_FILE_MAX_AGE - used_age).clamp(0, STALE_FILE_MAX_AGE);
+    let model_ttl =
+        (MODEL_TIME_WINDOW - (eval_now - grid.model_time).max(0)).clamp(0, MODEL_TIME_WINDOW);
+    let ttl_seconds = file_ttl.min(model_ttl);
+    if ttl_seconds <= 0 {
+        return null_reply();
+    }
 
     let reading = grid.evaluate(latitude, longitude);
     format!(
-        "{{\"aurora\":{{\"probability\":{},\"overhead\":{},\"horizon\":{}}},\"stale\":{stale}}}",
+        "{{\"aurora\":{{\"probability\":{},\"overhead\":{},\"horizon\":{},\"ttlSeconds\":{ttl_seconds}}},\"stale\":{stale}}}",
         format_num(reading.probability),
         format_num(reading.overhead),
         format_num(reading.horizon)
@@ -391,6 +409,9 @@ mod tests {
             "2026-13-01T12:00:00Z",
             "2026-12-07T25:00:00Z",
             "2026-12-07T18:55:00.badZ",
+            "2026-12-08T18:55:00+€1",
+            "2026-12-07T18:55:00+0é0",
+            "2026-12-07T18:55:00+1:00",
         ] {
             assert_eq!(utc_timestamp(bad), None, "{bad}");
         }

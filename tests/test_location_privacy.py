@@ -69,13 +69,14 @@ done
     def urls(self):
         return "\n".join(self.server.paths())
 
-    def run_helper(self, subcommand, args=(), payload="", check=True):
+    def run_helper(self, subcommand, args=(), payload="", check=True, extra_env=None):
+        env = dict(self.env, **(extra_env or {}))
         return subprocess.run(
             fakenet.helper_command(subcommand, *args),
             input=payload,
             text=True,
             capture_output=True,
-            env=self.env,
+            env=env,
             timeout=15,
             check=check,
         )
@@ -228,7 +229,14 @@ done
         self.assertEqual(self.run_helper("geocode", ["extra"], check=False).returncode, 2)
 
     def test_aurora_sends_zero_coordinates_to_noaa_and_keeps_caches_private(self):
-        reply = json.loads(self.run_helper("aurora", ["--force"], "69.6543\n18.9612\n").stdout)
+        reply = json.loads(
+            self.run_helper(
+                "aurora",
+                ["--force"],
+                "69.6543\n18.9612\n",
+                extra_env={"MET_WEATHER_USER_AGENT": "contact@example.test"},
+            ).stdout
+        )
         self.assertFalse(reply["stale"])
         self.assertGreater(reply["aurora"]["probability"], 20)
         host, path, headers = self.server.log[-1]
@@ -244,8 +252,8 @@ done
         cache = self.base / "cache/omarchy-weather"
         for file in cache.iterdir():
             self.assertEqual(stat.S_IMODE(file.stat().st_mode), 0o600)
-            self.assertNotIn("69.65", file.name)
-            self.assertNotIn("59.75", file.name)
+            for coord in ("69.65", "18.96", "55.00", "10.02"):
+                self.assertNotIn(coord, file.name)
 
 
 if __name__ == "__main__":

@@ -63,13 +63,15 @@
 //!   validation as `fetch`). Invalid coordinates or arguments answer
 //!   `{"aurora":null,"stale":false}` (exit 0) without a request.
 //! - **stdout**: `{"aurora":{"probability":<0..100>,"overhead":<0..100>,
-//!   "horizon":<0..100>},"stale":<bool>}` or `{"aurora":null,"stale":false}`.
+//!   "horizon":<0..100>,"ttlSeconds":<1..7200>},"stale":<bool>}` or
+//!   `{"aurora":null,"stale":false}`.
 //! - **HTTP & cache**: downloads NOAA SWPC's global OVATION Prime grid
 //!   (`https://services.swpc.noaa.gov/json/ovation_aurora_latest.json`, zero
-//!   coordinates in the URL, 3 s / 8 s, 2 MiB) into `ovation-aurora.json` +
-//!   `ovation-aurora.meta` (default freshness 900 s, stale fallback up to 2 h,
-//!   model timestamp within ±3 h) and evaluates overhead + poleward-horizon
-//!   visibility locally.
+//!   coordinates in the URL, generic plugin User-Agent only, 3 s / 8 s, 2 MiB)
+//!   into `ovation-aurora.json` + `ovation-aurora.meta` (minimum automatic
+//!   freshness 900 s, stale fallback up to 2 h, model timestamp within ±3 h
+//!   checked before replacing a valid cache) and evaluates overhead +
+//!   poleward-horizon visibility locally.
 //!
 //! ## `read-settings PATH`
 //!

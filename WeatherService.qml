@@ -42,7 +42,9 @@ QtObject {
   property QtObject host: null
   // The leader Panel, so the service's IPC can open its popup.
   property QtObject widgetPanel: null
-  property date widgetClock: new Date()
+  // Shared clock across all monitors' bar labels, popups, current() IPC, and
+  // aurora demand/expiry.
+  property date now: new Date()
 
   // The helper is bin/<arch>/foamy-weather-helper under this directory.
   readonly property string pluginDir: FoamyNative.localPath(Qt.resolvedUrl("."))
@@ -64,8 +66,9 @@ QtObject {
   property int weatherGeneration: 0
   property bool weatherRestart: false
   // Live NOAA OVATION Prime aurora probability evaluated for `skyLocation`
-  // only while a popup shows a dark, non-overcast sky at |latitude| >= 35°.
+  // only while a popup visibly renders a dark, non-overcast sky at |latitude| >= 35°.
   property var aurora: null
+  property double nextAuroraAutoMs: 0
   property int auroraGeneration: 0
   property int auroraProcGeneration: 0
   property var auroraProcLocation: null
@@ -100,10 +103,10 @@ QtObject {
   readonly property string configuredLocation: configuredLocationState.name
   readonly property bool hasCoordinates: !isNaN(parseFloat(String(configuredLocationState.latitude))) && !isNaN(parseFloat(String(configuredLocationState.longitude)))
   readonly property string coordinateQuery: hasCoordinates ? String(configuredLocationState.latitude) + "," + String(configuredLocationState.longitude) : ""
-  readonly property bool popupOpen: FoamyShared.demandCount("weather") > 0
+  readonly property bool skyDemanded: FoamyShared.demandCount("weather") > 0
   readonly property var skyLocation: Scene.reportLocation(report, configuredLocationState)
   readonly property string skyQuery: skyLocation ? String(skyLocation.latitude) + "," + String(skyLocation.longitude) : ""
-  readonly property bool auroraWanted: popupOpen && preferences.animations && networkReady && !helperUnavailable && Scene.auroraCandidate(Model.currentCondition(report, widgetClock), widgetClock, skyLocation)
+  readonly property bool auroraWanted: skyDemanded && preferences.animations && networkReady && !helperUnavailable && Scene.auroraCandidate(Model.currentCondition(report, now), now, skyLocation)
 
   // --- network -------------------------------------------------------------------
   // WARP can leave NetworkManager's external probe at Limited while routed
@@ -118,10 +121,14 @@ QtObject {
     locationRetryTimer.stop()
     retries = 0
     locationRetries = 0
+    nextAuroraAutoMs = 0
   }
 
-  onSkyQueryChanged: {
+  onSkyQueryChanged: handleSkyQueryChanged()
+
+  function handleSkyQueryChanged() {
     auroraGeneration++
+    nextAuroraAutoMs = 0
     if (auroraProc.running) {
       auroraRestart = true
       auroraProc.running = false
@@ -166,10 +173,24 @@ QtObject {
       })
   }
 
-  onActiveChanged: if (active)
+  function currentMs() {
+    return now && typeof now.getTime === "function" && isFinite(now.getTime()) ? now.getTime() : Date.now()
+  }
+
+  function tickClock() {
+    now = new Date()
+    if (aurora && typeof aurora.validUntil === "number" && currentMs() > aurora.validUntil)
+      aurora = null
+  }
+
+  onActiveChanged: if (active) {
+    tickClock()
     loadLocations()
-  Component.onCompleted: if (active)
+  }
+  Component.onCompleted: if (active) {
+    tickClock()
     loadLocations()
+  }
 
   // The helper (the only writer) first copies a searched place older versions
   // kept in config; the files are read again once it has.
@@ -207,7 +228,7 @@ QtObject {
       translate: function (key) {
         return FoamyI18n.t(key)
       },
-      now: new Date(),
+      now: now,
       // Just started: the bindings above haven't seen the network yet.
       pending: starting || pending,
       unsupported: helperUnavailable || errorMessage === Model.HTTPS_UNSUPPORTED,
@@ -244,9 +265,10 @@ QtObject {
     return requestUserAgent ? ["env", "MET_WEATHER_USER_AGENT=" + requestUserAgent].concat(command) : command
   }
 
+  // Custom requestUserAgent identifies MET Norway and OpenStreetMap requests;
+  // NOAA always uses the generic plugin User-Agent.
   property var auroraCommand: function (force) {
-    var command = FoamyNative.command(pluginDir, Model.HELPER, force ? ["aurora", "--force"] : ["aurora"])
-    return requestUserAgent ? ["env", "MET_WEATHER_USER_AGENT=" + requestUserAgent].concat(command) : command
+    return FoamyNative.command(pluginDir, Model.HELPER, force ? ["aurora", "--force"] : ["aurora"])
   }
 
   function refresh(force) {
@@ -258,7 +280,12 @@ QtObject {
   }
 
   function refreshAurora(force) {
+    var ms = currentMs()
+    if (aurora && typeof aurora.validUntil === "number" && ms > aurora.validUntil)
+      aurora = null
     if (!auroraWanted || !skyLocation || auroraProc.running)
+      return
+    if (force !== true && aurora === null && nextAuroraAutoMs > ms)
       return
     auroraRestart = false
     auroraProcGeneration = auroraGeneration
@@ -273,6 +300,26 @@ QtObject {
     auroraProc.running = true
   }
 
+  function completeAuroraProc(exitCode, raw) {
+    if (!auroraInFlight)
+      return
+    auroraInFlight = false
+    if (helperExited(exitCode))
+      return
+    if (exitCode === 0)
+      finishAurora(raw, auroraProcGeneration, auroraProcLocation)
+    else if (auroraProcGeneration === auroraGeneration)
+      aurora = null
+    if (auroraProcGeneration === auroraGeneration && aurora === null)
+      nextAuroraAutoMs = currentMs() + 15 * 60 * 1000
+    if (auroraRestart) {
+      auroraRestart = false
+      Qt.callLater(function () {
+        root.refreshAurora(false)
+      })
+    }
+  }
+
   function finishAurora(raw, generation, location) {
     if (generation !== auroraGeneration || helperUnavailable || !location)
       return
@@ -281,11 +328,12 @@ QtObject {
       aurora = null
       return
     }
+    var baseMs = currentMs()
+    nextAuroraAutoMs = 0
     aurora = {
       probability: parsed.probability,
-      overhead: parsed.overhead,
-      horizon: parsed.horizon,
-      stale: parsed.stale,
+      fetchedAt: baseMs,
+      validUntil: baseMs + parsed.ttlSeconds * 1000,
       latitude: location.latitude,
       longitude: location.longitude
     }
@@ -463,6 +511,13 @@ QtObject {
     onTriggered: root.resolveLocation(true)
   }
 
+  property Timer clockTimer: Timer {
+    interval: 60 * 1000
+    running: root.active
+    repeat: true
+    onTriggered: root.tickClock()
+  }
+
   property Timer auroraTimer: Timer {
     interval: 15 * 60 * 1000
     running: root.auroraWanted
@@ -540,27 +595,10 @@ QtObject {
       stdinEnabled = false
     }
     onExited: function (exitCode) {
-      finish(exitCode)
+      root.completeAuroraProc(exitCode, auroraOutput.text)
     }
     onRunningChanged: if (!running)
-      finish(-1)
-    function finish(exitCode) {
-      if (!root.auroraInFlight)
-        return
-      root.auroraInFlight = false
-      if (root.helperExited(exitCode))
-        return
-      if (exitCode === 0)
-        root.finishAurora(auroraOutput.text, root.auroraProcGeneration, root.auroraProcLocation)
-      else if (root.auroraProcGeneration === root.auroraGeneration)
-        root.aurora = null
-      if (root.auroraRestart) {
-        root.auroraRestart = false
-        Qt.callLater(function () {
-          root.refreshAurora(false)
-        })
-      }
-    }
+      root.completeAuroraProc(-1, "")
     stdout: StdioCollector {
       id: auroraOutput
       waitForEnd: true

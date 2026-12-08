@@ -47,8 +47,8 @@ Item {
   property real windOffset: 41.7
   clip: true
 
-  // Limit both fragment work and updates; no animation timer runs while closed
-  // or under reduced motion.
+  // Advance time and drift uniforms at 20 Hz; no timer runs while closed or
+  // under reduced motion.
   Timer {
     interval: 50
     repeat: true

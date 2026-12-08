@@ -132,6 +132,15 @@ assert.equal(bergenUnloaded.aurora, 0, "missing OVATION data draws zero false au
 assert.equal(Scene.conditions({ symbol: "clearsky_night" }, midnight, bergen,
   { probability: 45, latitude: tromso.latitude, longitude: tromso.longitude }).aurora, 0,
   "OVATION reading for another city is never applied during a location change")
+const stampedOvation = { probability: 36, fetchedAt: midnight.getTime(), validUntil: midnight.getTime() + 7200000 }
+assert.ok(Scene.conditions({ symbol: "clearsky_night" }, new Date(midnight.getTime() + 3600000), tromso, stampedOvation).aurora > 0.9,
+  "in-window OVATION reading displays normally")
+assert.equal(Scene.conditions({ symbol: "clearsky_night" }, new Date(midnight.getTime() + 7201000), tromso, stampedOvation).aurora, 0,
+  "OVATION reading expires past validUntil even while offline")
+assert.equal(Scene.conditions({ symbol: "clearsky_night" }, new Date(midnight.getTime() + 86400000), tromso, stampedOvation).aurora, 0,
+  "yesterday's OVATION reading never displays the following night")
+assert.equal(Scene.conditions({ symbol: "clearsky_night" }, new Date(NaN), tromso, stampedOvation).aurora, 0,
+  "time-bounded OVATION reading requires a valid clock")
 assert.ok(polarNoon.aurora > 0.2, "polar winter twilight shows aurora when OVATION is active: " + polarNoon.aurora)
 assert.ok(partlyNight.aurora > 0.2 && partlyNight.aurora < tromsoStorm.aurora,
   "partial night clouds dim aurora without hiding it: " + partlyNight.aurora)

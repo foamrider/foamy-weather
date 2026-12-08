@@ -110,10 +110,11 @@ test("bundle", () => {
   }
   assert.ok(parsed)
   assert.equal(Model.parseBundle('{"forecast":{}}'), null)
-  assert.deepEqual(Model.parseAurora('{"aurora":{"probability":24.64,"overhead":18.2,"horizon":24.64},"stale":false}'), {
+  assert.deepEqual(Model.parseAurora('{"aurora":{"probability":24.64,"overhead":18.2,"horizon":24.64,"ttlSeconds":7200},"stale":false}'), {
     probability: 24.6,
     overhead: 18.2,
     horizon: 24.6,
+    ttlSeconds: 7200,
     available: true,
     stale: false
   })
@@ -121,12 +122,15 @@ test("bundle", () => {
     probability: 0,
     overhead: 0,
     horizon: 0,
+    ttlSeconds: 0,
     available: false,
     stale: false
   })
   for (const bad of ["", "{broken", "null", "[]", "{}", '{"aurora":[]}', '{"aurora":{}}',
-    '{"aurora":{"probability":"25"}}', '{"aurora":{"probability":25,"overhead":"10"}}',
-    '{"aurora":{"probability":-1}}', '{"aurora":{"probability":101}}']) {
+    '{"aurora":{"probability":"25","ttlSeconds":7200}}', '{"aurora":{"probability":25,"overhead":"10","ttlSeconds":7200}}',
+    '{"aurora":{"probability":25,"overhead":-1,"ttlSeconds":7200}}', '{"aurora":{"probability":25,"horizon":101,"ttlSeconds":7200}}',
+    '{"aurora":{"probability":25}}', '{"aurora":{"probability":25,"ttlSeconds":0}}', '{"aurora":{"probability":25,"ttlSeconds":7201}}',
+    '{"aurora":{"probability":-1,"ttlSeconds":7200}}', '{"aurora":{"probability":101,"ttlSeconds":7200}}']) {
     assert.equal(Model.parseAurora(bad), null, bad)
   }
 })
@@ -150,7 +154,8 @@ test("current readings", () => {
   assert.equal(midday.symbol, "partlycloudy_day")
   assert.equal(midday.temperature, 15.7)
   assert.equal(Model.currentCondition(parsed, new Date("2026-08-21T05:00:00Z")).temperature, 11.4)
-  assert.equal(Model.currentCondition(parsed, new Date("2026-09-01T00:00:00Z")).temperature, 11.4)
+  const afterEnd = Model.currentCondition(parsed, new Date("2026-09-01T00:00:00Z"))
+  assert.equal(afterEnd.temperature, 14.1, "stale forecasts hold the latest known slot instead of rewinding to the first")
   const reply = Model.currentReply({
     report: Object.assign({ locationName: "Oslo" }, parsed),
     reportCurrent: true,

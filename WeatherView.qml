@@ -27,7 +27,10 @@ PanelKeyCatcher {
   // (null in the preview).
   property QtObject queue: null
   property string backgroundTheme: "aurora"
+  property date skyClock: new Date()
+  property var skyLocation: null
   property var aurora: null
+  property bool offscreenSkyTest: false
 
   readonly property var forecastDays: c.contentActive && !c.editingLocation ? Model.forecastDays(c.report, c.now) : []
   readonly property var selectedDay: forecastDays.length ? forecastDays[Math.max(0, Math.min(c.selectedDayIndex, forecastDays.length - 1))] : null
@@ -57,8 +60,7 @@ PanelKeyCatcher {
   // The sky shader needs a GPU renderer (known once the popup window exists)
   // and weather to show. Follow the displayed report's coordinates while a
   // location change is still loading.
-  readonly property var skyLocation: Scene.reportLocation(c.report, c.configuredLocationState)
-  readonly property var skyConditions: Scene.conditions(current, c.now, skyLocation, aurora)
+  readonly property var skyConditions: Scene.conditions(current, skyClock, skyLocation, aurora)
   readonly property bool skyAvailable: c.animations && GraphicsInfo.api !== GraphicsInfo.Software && GraphicsInfo.api !== GraphicsInfo.Unknown && skyConditions.available
   // 0 (night) … 1 (bright overcast, fog, snow by day); see Scene.brightness.
   readonly property real skyBrightness: Scene.brightness(skyConditions)
@@ -69,7 +71,8 @@ PanelKeyCatcher {
   readonly property color stripMuted: skyShown ? Qt.tint(FoamyPalette.background, Qt.alpha(FoamyPalette.text, lightTheme ? 0.92 : 0.86)) : FoamyPalette.secondaryText
   // Latched: a shader that failed once keeps the wash (no retry loop).
   property bool skyFailed: false
-  readonly property bool skyShown: skyAvailable && !skyFailed
+  readonly property bool skyShown: (skyAvailable || (offscreenSkyTest && skyConditions.available)) && !skyFailed
+  readonly property bool skyDemanded: skyShown && !blocked && (band.height <= 0 ? weatherScroll.contentY <= 0 : band.y + band.height > weatherScroll.contentY)
 
   function temperature(value) {
     return Preferences.temperature(value, c.units, FoamyI18n.number)
@@ -178,7 +181,7 @@ PanelKeyCatcher {
       anchors.fill: parent
       theme: view.backgroundTheme
       current: view.current
-      now: view.c.now
+      now: view.skyClock
       location: view.skyLocation
       aurora: view.aurora
       // Drawn only while the popup shows it; a still frame under reduced motion.
