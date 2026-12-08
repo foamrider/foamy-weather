@@ -22,6 +22,7 @@
       "units": "metric",
       "automaticLocation": false,
       "animations": true,
+      "backgroundTheme": "aurora",
       "refreshMinutes": 30,
       "locationRefreshMinutes": 15,
       "requestUserAgent": ""
@@ -48,6 +49,17 @@
         "type": "boolean",
         "label": "Animated background",
         "defaultValue": true
+      },
+      {
+        "key": "backgroundTheme",
+        "type": "enum",
+        "label": "Background theme",
+        "defaultValue": "aurora",
+        "options": [
+          "aurora",
+          "fjord",
+          "pixel"
+        ]
       },
       {
         "key": "refreshMinutes",

@@ -75,6 +75,7 @@ ShellRoot {
   id: shell
   property int failures: 0
   property var widget: null
+  property var widget2: null
   // The query of every report the service took, and every error it showed.
   property var reports: []
   property var errors: []
@@ -143,6 +144,8 @@ ShellRoot {
     if (component.status !== Component.Ready) { check(false, "load " + component.errorString()); finish(); return }
     // The agent is stored with spaces; MET and Nominatim get it trimmed (main() below).
     widget = component.createObject(holder, { bar: bar, moduleName: "foamy.weather",
+      settings: { id: "foamy.weather", requestUserAgent: "  " + AGENT + "  " } })
+    widget2 = component.createObject(holder, { bar: bar, moduleName: "foamy.weather",
       settings: { id: "foamy.weather", requestUserAgent: "  " + AGENT + "  " } })
     wait.waitFor(function() { return s.coordinateQuery === query(places.A) && s.migrationError !== "" }, 20000,
       offline, "weather.json supplies place A after the legacy location fails to migrate")
@@ -320,7 +323,49 @@ ShellRoot {
       widget.panel.close()
       widget.panel.savePreference("automaticLocation", false)
       wait.waitFor(function() { return s.coordinateQuery === query(places.C) && s.reportCurrent && !s.loading }, 30000,
-        function(ok) { finish() }, "turning automatic location off goes back to the searched place")
+        function(ok) {
+          if (!ok) return finish()
+          // Overcast/closed popup so far: no space-weather download ran yet.
+          check(s.aurora === null && !s.auroraWanted, "overcast/closed popup requests no OVATION space weather")
+          // Open popup on the secondary monitor while leader widget stays closed.
+          widget2.panel.openFromHotkey()
+          wait.waitFor(function() { return widget2.panel.popup.bodyItem !== null && !s.loading && !s.weatherProc.running }, 15000, function(openOk) {
+            if (!openOk) return finish()
+            var nightReport = JSON.parse(JSON.stringify(s.report))
+            nightReport.forecast.properties.timeseries[0].time = "2026-12-15T22:00:00Z"
+            nightReport.forecast.properties.timeseries[0].data.next_1_hours = {
+              summary: { symbol_code: "clearsky_night" },
+              details: { precipitation_amount: 0 }
+            }
+            nightReport.forecast.properties.timeseries[0].data.instant.details.cloud_area_fraction = 0
+            var nextSlot = JSON.parse(JSON.stringify(nightReport.forecast.properties.timeseries[0]))
+            nextSlot.time = "2026-12-15T23:00:00Z"
+            nextSlot.data.instant.details.air_temperature = 19.0
+            nightReport.forecast.properties.timeseries.push(nextSlot)
+            s.report = nightReport
+            s.now = new Date("2026-12-15T22:00:00Z")
+            check(!s.auroraWanted && s.aurora === null, "software-rendered popup without GPU sky requests no OVATION download")
+            widget2.panel.popup.bodyItem.offscreenSkyTest = true
+            wait.waitFor(function() {
+              return s.aurora !== null && !s.auroraProc.running && widget2.panel.popup.bodyItem.skyConditions.aurora > 0.3
+            }, 15000, function(aOk) {
+              check(aOk && s.aurora !== null && s.aurora.probability > 15 && widget2.panel.popup.bodyItem.skyConditions.aurora > 0.3,
+                "secondary monitor open night sky fetches OVATION aurora once per shell: " + JSON.stringify(s.aurora))
+              widget2.panel.startEditingLocation()
+              check(!s.auroraWanted, "Settings covering the forecast drops sky demand")
+              widget2.panel.cancelEditingLocation()
+              check(s.auroraWanted, "returning to the visible night sky restores sky demand")
+              s.now = new Date("2026-12-16T01:05:00Z")
+              check(widget2.panel.popup.bodyItem.skyConditions.aurora === 0,
+                "OVATION aurora reading expires after its 2-hour window without another refresh")
+              // Closed leader bar label advances with the shared clock to later forecast slots too.
+              check(widget.panel.currentTemperature === "19°" && widget2.panel.currentTemperature === "19°",
+                "closed and open panels advance together on the shared forecast clock")
+              widget2.panel.close()
+              finish()
+            }, "OVATION aurora arrives for secondary monitor open night popup")
+          }, "secondary monitor popup open refresh settles before clear-night OVATION check")
+        }, "turning automatic location off goes back to the searched place")
     }, "the popup opens")
   }
 }
@@ -370,6 +415,13 @@ def request_problems(forecasts, log, argvs, failed_argvs):
     }
     if agents != {AGENT}:
         problems.append(f"expected every MET and Nominatim request to send {AGENT!r}; saw {agents}")
+    aurora_agents = {headers.get("User-Agent") for _, path, headers in log if fakenet.kind_of(path) == "aurora"}
+    default_agent = "foamy-weather (+https://github.com/foamrider/foamy-weather)"
+    if aurora_agents != {default_agent}:
+        problems.append(f"expected NOAA OVATION requests to send generic {default_agent!r}; saw {aurora_agents}")
+    auroras = [path for _, path, _ in log if fakenet.kind_of(path) == "aurora"]
+    if auroras != ["/json/ovation_aurora_latest.json"]:
+        problems.append(f"expected one coordinate-free OVATION request on open night popup; saw {auroras}")
     if not any("fetch" in argv for argv in argvs) or not any("resolve-location" in argv for argv in argvs):
         problems.append(f"the fetch and location helpers were not seen while they ran: {argvs}")
     secrets = ("62.5", "8.25", "64.5", "10.5", "12.35", "56.79", "12.3456", "56.789")

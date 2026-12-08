@@ -8,6 +8,7 @@ import "kit/FoamyNative.js" as FoamyNative
 import "kit/FoamyPrefs.js" as Prefs
 import "Model.js" as Model
 import "Preferences.js" as Preferences
+import "WeatherScene.js" as Scene
 
 // Weather state for the whole shell. 4.5 draws a bar (and so a Panel) per
 // monitor; this plugin-local singleton is shared by all of them and by the
@@ -41,6 +42,9 @@ QtObject {
   property QtObject host: null
   // The leader Panel, so the service's IPC can open its popup.
   property QtObject widgetPanel: null
+  // Shared clock across all monitors' bar labels, popups, current() IPC, and
+  // aurora demand/expiry.
+  property date now: new Date()
 
   // The helper is bin/<arch>/foamy-weather-helper under this directory.
   readonly property string pluginDir: FoamyNative.localPath(Qt.resolvedUrl("."))
@@ -61,6 +65,21 @@ QtObject {
   property int retries: 0
   property int weatherGeneration: 0
   property bool weatherRestart: false
+  // Live NOAA OVATION Prime aurora probability evaluated for `skyLocation`
+  // only while a popup visibly renders a dark, non-overcast sky at |latitude| >= 35°.
+  property var aurora: null
+  property var wallClock: function () {
+    return Date.now()
+  }
+  property double nextAuroraAutoMs: 0
+  property double auroraProcStartedMs: 0
+  property bool auroraLastReplyStale: false
+  property int auroraGeneration: 0
+  property int auroraProcGeneration: 0
+  property var auroraProcLocation: null
+  property string auroraProcInput: ""
+  property bool auroraInFlight: false
+  property bool auroraRestart: false
 
   // --- location ------------------------------------------------------------------
   property var storedLocationState: ({
@@ -89,6 +108,10 @@ QtObject {
   readonly property string configuredLocation: configuredLocationState.name
   readonly property bool hasCoordinates: !isNaN(parseFloat(String(configuredLocationState.latitude))) && !isNaN(parseFloat(String(configuredLocationState.longitude)))
   readonly property string coordinateQuery: hasCoordinates ? String(configuredLocationState.latitude) + "," + String(configuredLocationState.longitude) : ""
+  readonly property bool skyDemanded: FoamyShared.demandCount("weather") > 0
+  readonly property var skyLocation: Scene.reportLocation(report, configuredLocationState)
+  readonly property string skyQuery: skyLocation ? String(skyLocation.latitude) + "," + String(skyLocation.longitude) : ""
+  readonly property bool auroraWanted: skyDemanded && preferences.animations && networkReady && !helperUnavailable && Scene.auroraCandidate(Model.currentCondition(report, now), now, skyLocation)
 
   // --- network -------------------------------------------------------------------
   // WARP can leave NetworkManager's external probe at Limited while routed
@@ -103,6 +126,22 @@ QtObject {
     locationRetryTimer.stop()
     retries = 0
     locationRetries = 0
+    nextAuroraAutoMs = 0
+  }
+
+  onSkyQueryChanged: handleSkyQueryChanged()
+
+  function handleSkyQueryChanged() {
+    auroraGeneration++
+    nextAuroraAutoMs = 0
+    if (auroraProc.running) {
+      auroraRestart = true
+      auroraProc.running = false
+    } else if (auroraWanted) {
+      Qt.callLater(function () {
+        root.refreshAurora(false)
+      })
+    }
   }
 
   onCoordinateQueryChanged: {
@@ -139,10 +178,36 @@ QtObject {
       })
   }
 
-  onActiveChanged: if (active)
+  function currentMs() {
+    return now && typeof now.getTime === "function" && isFinite(now.getTime()) ? now.getTime() : Date.now()
+  }
+
+  function clearAurora() {
+    aurora = null
+    auroraExpiryTimer.stop()
+  }
+
+  function expireAurora() {
+    var wall = wallClock()
+    if (Math.abs(currentMs() - wall) < 120000)
+      now = new Date(wall)
+    clearAurora()
+  }
+
+  function tickClock() {
+    now = new Date(wallClock())
+    if (aurora && typeof aurora.validUntil === "number" && currentMs() >= aurora.validUntil)
+      clearAurora()
+  }
+
+  onActiveChanged: if (active) {
+    tickClock()
     loadLocations()
-  Component.onCompleted: if (active)
+  }
+  Component.onCompleted: if (active) {
+    tickClock()
     loadLocations()
+  }
 
   // The helper (the only writer) first copies a searched place older versions
   // kept in config; the files are read again once it has.
@@ -153,8 +218,8 @@ QtObject {
   }
 
   function reloadLocations() {
-    locationFile.reload()
-    localLocationFile.reload()
+    locationFile.readFile()
+    localLocationFile.readFile()
   }
 
   // A current() call: start on demand and stay up 30 minutes after it.
@@ -165,7 +230,7 @@ QtObject {
 
   // Starting, loading, retrying, resolving the automatic location, or
   // waiting for the network to settle: an answer is on its way.
-  readonly property bool pending: active && (loading || retryTimer.running || locationMigrateProc.running || resolvingLocation || locationRetryTimer.running || (networkConnected && !networkSettled))
+  readonly property bool pending: active && (loading || retryTimer.running || locationMigrateProc.running || locationFile.reading || localLocationFile.reading || resolvingLocation || locationRetryTimer.running || (networkConnected && !networkSettled))
 
   // The `current()` IPC reply (compact JSON; Model.currentReply). Never
   // waits: an idle service starts and answers "pending" until it has data.
@@ -180,7 +245,7 @@ QtObject {
       translate: function (key) {
         return FoamyI18n.t(key)
       },
-      now: new Date(),
+      now: now,
       // Just started: the bindings above haven't seen the network yet.
       pending: starting || pending,
       unsupported: helperUnavailable || errorMessage === Model.HTTPS_UNSUPPORTED,
@@ -217,10 +282,91 @@ QtObject {
     return requestUserAgent ? ["env", "MET_WEATHER_USER_AGENT=" + requestUserAgent].concat(command) : command
   }
 
+  // Custom requestUserAgent identifies MET Norway and OpenStreetMap requests;
+  // NOAA always uses the generic plugin User-Agent.
+  property var auroraCommand: function (force) {
+    return FoamyNative.command(pluginDir, Model.HELPER, force ? ["aurora", "--force"] : ["aurora"])
+  }
+
   function refresh(force) {
     if (automaticLocation && !hasCoordinates)
       resolveLocation(force)
     refreshForecast(force)
+    if (force === true)
+      refreshAurora(true)
+  }
+
+  function refreshAurora(force) {
+    var wall = wallClock()
+    var ms = Math.abs(currentMs() - wall) < 120000 ? wall : currentMs()
+    if (aurora && typeof aurora.validUntil === "number" && ms >= aurora.validUntil)
+      clearAurora()
+    if (!auroraWanted || !skyLocation || auroraProc.running)
+      return
+    if (force !== true && nextAuroraAutoMs > wall)
+      return
+    auroraRestart = false
+    auroraProcStartedMs = wall
+    auroraProcGeneration = auroraGeneration
+    auroraProcLocation = {
+      latitude: skyLocation.latitude,
+      longitude: skyLocation.longitude
+    }
+    auroraProcInput = String(skyLocation.latitude) + "\n" + String(skyLocation.longitude) + "\n"
+    auroraProc.command = auroraCommand(force === true)
+    auroraInFlight = true
+    auroraProc.stdinEnabled = true
+    auroraProc.running = true
+  }
+
+  function completeAuroraProc(exitCode, raw) {
+    if (!auroraInFlight)
+      return
+    auroraInFlight = false
+    if (helperExited(exitCode))
+      return
+    auroraLastReplyStale = false
+    if (exitCode === 0)
+      finishAurora(raw, auroraProcGeneration, auroraProcLocation)
+    else if (auroraProcGeneration === auroraGeneration)
+      clearAurora()
+    // Measure the 15-minute failure cooldown from attempt start (with 2s timer
+    // slack) for both failed and stale-cache fallback replies, so popup reopens
+    // do not hammer NOAA while an open popup's 15m timer tick still fires.
+    if (auroraProcGeneration === auroraGeneration && (aurora === null || auroraLastReplyStale))
+      nextAuroraAutoMs = auroraProcStartedMs + 15 * 60 * 1000 - 2000
+    if (auroraRestart) {
+      auroraRestart = false
+      Qt.callLater(function () {
+        root.refreshAurora(false)
+      })
+    }
+  }
+
+  function finishAurora(raw, generation, location) {
+    if (generation !== auroraGeneration || helperUnavailable || !location)
+      return
+    var parsed = Model.parseAurora(raw)
+    if (!parsed || !parsed.available) {
+      clearAurora()
+      return
+    }
+    var wall = wallClock()
+    if (Math.abs(currentMs() - wall) < 120000)
+      now = new Date(wall)
+    var baseMs = currentMs()
+    auroraLastReplyStale = parsed.stale === true
+    if (!auroraLastReplyStale)
+      nextAuroraAutoMs = 0
+    aurora = {
+      probability: parsed.probability,
+      fetchedAt: baseMs,
+      validUntil: baseMs + parsed.ttlSeconds * 1000,
+      latitude: location.latitude,
+      longitude: location.longitude
+    }
+    auroraExpiryTimer.interval = parsed.ttlSeconds * 1000
+    auroraExpiryTimer.restart()
   }
 
   function refreshForecast(force) {
@@ -276,8 +422,9 @@ QtObject {
       return
     }
     raw = String(raw || "").trim()
+    var response
     try {
-      var response = JSON.parse(raw || "{}")
+      response = JSON.parse(raw || "{}")
       if (response.error) {
         setError(response.error, response.values)
         scheduleRetry()
@@ -289,7 +436,7 @@ QtObject {
       return
     }
 
-    var parsed = Model.parseBundle(raw)
+    var parsed = Model.isRecord(response) ? Model.parseBundle(response) : null
     if (!parsed) {
       setError("Invalid response from MET Norway")
       scheduleRetry()
@@ -334,22 +481,26 @@ QtObject {
 
   // The searched place (localLocationFile) first, then Omarchy's own weather
   // location; both are state.
-  property FileView locationFile: FileView {
+  property WeatherFileReader locationFile: WeatherFileReader {
     path: root.settingsRoot + "/weather.json"
     watchChanges: root.active
-    printErrors: false
-    onFileChanged: reload()
-    onLoaded: root.storedLocationState = Model.parseLocationFile(text())
-    onLoadFailed: root.storedLocationState = Model.parseLocationFile("")
+    onReadFinished: function (exitCode, contents) {
+      if (exitCode === 0)
+        root.storedLocationState = Model.parseLocationFile(contents, root.storedLocationState)
+      else if (exitCode === 3)
+        root.storedLocationState = Model.parseLocationFile("")
+    }
   }
 
-  property FileView localLocationFile: FileView {
+  property WeatherFileReader localLocationFile: WeatherFileReader {
     path: root.settingsRoot + "/foamy-weather-location.json"
     watchChanges: root.active
-    printErrors: false
-    onFileChanged: reload()
-    onLoaded: root.localLocationState = Model.parseLocationFile(text())
-    onLoadFailed: root.localLocationState = Model.parseLocationFile("")
+    onReadFinished: function (exitCode, contents) {
+      if (exitCode === 0)
+        root.localLocationState = Model.parseLocationFile(contents, root.localLocationState)
+      else if (exitCode === 3)
+        root.localLocationState = Model.parseLocationFile("")
+    }
   }
 
   property Timer networkSettleTimer: Timer {
@@ -388,6 +539,25 @@ QtObject {
 
   property Timer locationRetryTimer: Timer {
     onTriggered: root.resolveLocation(true)
+  }
+
+  property Timer clockTimer: Timer {
+    interval: 60 * 1000
+    running: root.active
+    repeat: true
+    onTriggered: root.tickClock()
+  }
+
+  property Timer auroraExpiryTimer: Timer {
+    onTriggered: root.expireAurora()
+  }
+
+  property Timer auroraTimer: Timer {
+    interval: 15 * 60 * 1000
+    running: root.auroraWanted
+    repeat: true
+    triggeredOnStart: true
+    onTriggered: root.refreshAurora(false)
   }
 
   // No outer timeout: the helper bounds each request itself (3 s to connect,
@@ -450,6 +620,22 @@ QtObject {
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: root.finishLocation(text, root.locationProc.generation)
+    }
+  }
+
+  property Process auroraProc: Process {
+    onStarted: {
+      write(root.auroraProcInput)
+      stdinEnabled = false
+    }
+    onExited: function (exitCode) {
+      root.completeAuroraProc(exitCode, auroraOutput.text)
+    }
+    onRunningChanged: if (!running)
+      root.completeAuroraProc(-1, "")
+    stdout: StdioCollector {
+      id: auroraOutput
+      waitForEnd: true
     }
   }
 }

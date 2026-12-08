@@ -1,6 +1,5 @@
 import QtQuick
 import Quickshell
-import Quickshell.Io
 import "kit"
 import "Model.js" as Model
 
@@ -53,12 +52,14 @@ QtObject {
 
   // The scoped service API offers no read of the plugin's own entry; watch
   // the same shell.json as Omarchy (read only, never written here).
-  property FileView configFile: FileView {
+  property WeatherFileReader configFile: WeatherFileReader {
     path: root.configPath
     watchChanges: true
-    printErrors: false
-    onFileChanged: reload()
-    onLoaded: root.applyConfig(text())
+    Component.onCompleted: readFile()
+    onReadFinished: function (exitCode, contents) {
+      if (exitCode === 0)
+        root.applyConfig(contents)
+    }
   }
 
   property FoamyIpc ipc: FoamyIpc {

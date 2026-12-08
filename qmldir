@@ -4,5 +4,6 @@ Service 1.0 Service.qml
 Panel 1.0 Panel.qml
 WeatherBackground 1.0 WeatherBackground.qml
 WeatherConditionIcon 1.0 WeatherConditionIcon.qml
+WeatherFileReader 1.0 WeatherFileReader.qml
 WeatherSettings 1.0 WeatherSettings.qml
 WeatherView 1.0 WeatherView.qml

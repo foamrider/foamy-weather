@@ -27,7 +27,7 @@ omarchy plugin add https://github.com/foamrider/foamy-weather.git --enable
 
 1. Left-click the widget and open Settings (the cog, or `s`).
 2. Search for a location and select a result, or turn on **Use location data**.
-3. Choose units, and whether to animate the background.
+3. Choose units, whether to animate the background, and the background theme (**Aurora**, **Fjord**, or **Pixel sky**).
 
 Left-click opens the forecast, middle-click refreshes, and right-click shows a
 summary notification. Select a day to see its hourly forecast.
@@ -41,8 +41,10 @@ IPC: `omarchy-shell foamy.weather open|close|toggle|edit|refresh` (`show` and
 
 The header shows the place, the temperature with the condition and today's
 range, and a strip with wind, humidity, the next hour's precipitation and the
-UV index, over an animated sky drawn from the current MET conditions (clouds
-drift with the wind; calm weather and fog still move slowly).
+UV index, over an animated sky drawn from the current MET conditions and NOAA
+SWPC's live OVATION Prime aurora nowcast (northern/southern lights when the sky
+is dark, clear and geomagnetically active; raindrops splashing along the
+readings strip; and clouds and precipitation moving with the wind direction).
 
 When the location changes, the previous forecast stays visible, labelled with
 its own place, until the new one arrives. The animated sky runs only while the
@@ -69,7 +71,8 @@ one IPC target: the service answers `foamy.weather` while it is loaded (the
 popup functions reach the widget's popup and do nothing without one), and the
 widget answers only when no service is loaded. Settings come from the widget
 while one exists, else from the `plugins[]` entry, else from the bar entry.
-The service only reads `shell.json`.
+The service opens `shell.json` read-only and accepts files up to 1 MiB.
+If a read fails, the service keeps the last settings.
 
 `omarchy-shell foamy.weather current` (or, from a plugin, foamy-kit's
 `FoamyPeerIpc`) returns one line of JSON and never waits for the network:
@@ -103,7 +106,7 @@ network costs one deadline, not four. A cached forecast answers at once.
 ## Settings
 
 Settings live in the widget's entry in `shell.json` (or the `plugins[]` entry,
-for the service). The popup sets the first three; set the others with
+for the service). The popup sets the first four; set the others with
 `omarchy bar set foamy.weather <key> <json> --json`.
 A stored value outside these rules (a string, or out of range) reads as the
 default, as the popup would refuse it.
@@ -113,6 +116,7 @@ default, as the popup would refuse it.
 | `units` | `"metric"` | `"metric"` (°C, km/h, mm) or `"imperial"` (°F, mph, in) |
 | `automaticLocation` | `false` | Use GeoClue for the location instead of the searched place |
 | `animations` | `true` | Animated sky behind the current conditions |
+| `backgroundTheme` | `"aurora"` | `"aurora"`, `"fjord"`, or `"pixel"` |
 | `refreshMinutes` | `30` | Forecast refresh interval, 5–1440 minutes |
 | `locationRefreshMinutes` | `15` | Automatic-location refresh interval, 5–1440 minutes |
 | `requestUserAgent` | `""` | User-Agent for MET Norway and OpenStreetMap requests (printable ASCII, 200 characters); empty or blank uses `foamy-weather (+repository URL)` |
@@ -124,7 +128,9 @@ The searched location is stored, owner-only, in
 `~/.config/omarchy/weather-location.local.json`: when the widget starts, a
 valid location there is copied to state if the new file does not exist. The
 original stays in config so edits and extra fields survive the migration.
-An existing state file takes precedence.
+An existing state file takes precedence. Each location file can hold up to
+64 KiB. A failed read keeps the previous location. Removing the searched
+location restores the stock location.
 
 ## Privacy and network use
 
@@ -132,6 +138,11 @@ An existing state file takes precedence.
   used, cached or sent anywhere. OpenStreetMap's Nominatim receives only that
   rounded position, at most once per new place per week, to name it.
 - MET Norway receives coordinates rounded to three decimals (about 100 m).
+- While the popup shows an open night or twilight sky at `|latitude| >= 35°`,
+  NOAA SWPC (`services.swpc.noaa.gov`) is queried for its global OVATION Prime
+  grid (`ovation_aurora_latest.json`, refreshed at most every 15 minutes with
+  `If-Modified-Since`, 2 MiB and 8-second limits). No coordinates are sent to
+  NOAA; visibility is evaluated locally against the cached grid.
 - Coordinates and searched place names reach the helper through stdin, never
   process arguments. Cache names use opaque hashes; caches are owner-only.
   The current automatic position is kept in `$XDG_RUNTIME_DIR` only; without
@@ -223,6 +234,7 @@ the plugin directory are retained unless you remove them separately.
 ## License
 
 Weather: [MET Norway](https://www.met.no/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Aurora nowcast: [NOAA Space Weather Prediction Center](https://www.swpc.noaa.gov/) (OVATION Prime, public domain).
 Search: [Open-Meteo](https://open-meteo.com/) / GeoNames.
 Automatic location names: [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
 
@@ -253,7 +265,7 @@ kit/native/build-native.sh . --verify  # clean rebuild, byte-identical
 ```
 
 The animated sky's shaders are compiled: after changing `shaders/*.frag` or
-`*.vert`, run `scripts/build-atmosphere.sh` (needs Qt's `qsb`) and commit the
+`*.vert`, run `scripts/build-shaders.sh` (needs Qt's `qsb`) and commit the
 `.qsb` files.
 
 The tests (Python 3, Node, `openssl` and qemu-user for AArch64; development
@@ -264,26 +276,7 @@ helper's test-only `FOAMY_WEATHER_TEST_CONNECT` and `SSL_CERT_FILE`). Nothing
 is sent to the real services, and all files go to temporary HOME/XDG
 directories.
 
-`tests/validate.sh` runs everything: foamy-kit's checks, the linters and
-formatters (pinned in `mise.toml`; run `mise install` first; findings that
-existed at adoption are in `tests/lint/*-baseline.txt`), the helper's Rust
-tests, and then `tests/suite.sh`, which runs the tests below. `--ci` is what
-CI runs (no Quickshell, no Omarchy host); `--fast` skips the Rust tests and
-the offscreen runtime tests. One by one:
-
-```sh
-for t in tests/*.test.js tests/i18n.test.cjs; do node "$t"; done   # service.test.js: current() and the entry
-python3 -m unittest tests.test_location_privacy
-bash tests/test-weather-location.sh
-FOAMY_HELPER="[\"$PWD/bin/aarch64/foamy-weather-helper\"]" node tests/weather-fetch.test.js   # and the two above
-bash tests/kit-check.sh
-python3 "$FOAMY_KIT/preview/i18n_runtime.py" .  # live language switching (foamy-kit's shared check)
-python3 tests/runtime.py                       # needs foamy-kit (FOAMY_KIT)
-python3 tests/keys-runtime.py                  # the popup's keys after Settings closes, in a window; needs foamy-kit
-python3 tests/search-runtime.py                # the location search; needs foamy-kit
-python3 tests/fetch-runtime.py                 # the fetch: place changes, failures, automatic location; needs foamy-kit
-python3 tests/sky-gpu.py                       # the sky on a GPU (eglfs on a render node); skips without one
-```
+Run `mise install` once, then `tests/validate.sh`. [tests/suite.sh](tests/suite.sh) lists the individual tests.
 
 The offscreen tests run on Omarchy 4.5, the installed `/usr/share/omarchy/shell`
 (`FOAMY_HOST_45` picks another 4.5 tree). runtime.py, keys-runtime.py,

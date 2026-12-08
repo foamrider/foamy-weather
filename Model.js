@@ -8,25 +8,37 @@ function trimmed(value) {
   return String(value === undefined || value === null ? "" : value).replace(/^\s+|\s+$/g, "")
 }
 
-function parseLocationFile(raw) {
-  var unset = { name: "", latitude: null, longitude: null }
-  try {
-    var data = JSON.parse(String(raw || ""))
-    if (!data || typeof data !== "object") return unset
+function isRecord(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+}
 
-    var latitude = parseFloat(data.latitude !== undefined ? data.latitude : data.lat)
-    var longitude = parseFloat(data.longitude !== undefined ? data.longitude : data.lon)
-    var hasCoordinates = !isNaN(latitude) && !isNaN(longitude)
-      && latitude >= -90 && latitude <= 90
-      && longitude >= -180 && longitude <= 180
-    return {
-      name: typeof data.name === "string" ? trimmed(data.name)
-        : (typeof data.label === "string" ? trimmed(data.label) : ""),
-      latitude: hasCoordinates ? latitude : null,
-      longitude: hasCoordinates ? longitude : null
-    }
+function storedCoordinate(value, bound) {
+  if (typeof value === "string" && /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim()))
+    value = Number(value)
+  return inRange(value, bound) ? value : null
+}
+
+function parseLocationFile(raw, previous) {
+  var fallback = previous || { name: "", latitude: null, longitude: null }
+  var data
+  try {
+    data = JSON.parse(raw)
   } catch (e) {
-    return unset
+    return fallback
+  }
+  if (!isRecord(data)) return fallback
+  var lat = data.latitude !== undefined ? data.latitude : data.lat
+  var lon = data.longitude !== undefined ? data.longitude : data.lon
+  var latitude = storedCoordinate(lat, 90)
+  var longitude = storedCoordinate(lon, 180)
+  var valid = latitude !== null && longitude !== null
+  // An empty location clears the selection. An incomplete edit keeps it.
+  if (!valid && previous && (lat != null || lon != null)) return previous
+  return {
+    name: typeof data.name === "string" ? trimmed(data.name)
+      : (typeof data.label === "string" ? trimmed(data.label) : ""),
+    latitude: valid ? latitude : null,
+    longitude: valid ? longitude : null
   }
 }
 
@@ -56,6 +68,7 @@ function parseResolvedLocation(raw) {
 // in-range coordinates `location --set` accepts, so every listed place can be
 // saved.
 var SEARCH_RESULTS = 5
+var SEARCH_FAILED = "Could not search for a location"
 
 function inRange(value, bound) {
   return typeof value === "number" && isFinite(value) && value >= -bound && value <= bound
@@ -85,30 +98,35 @@ function fitsLocationRequest(place) {
   return bytes <= limit
 }
 
-function parseGeocodingResults(raw) {
+function parseGeocodingReply(raw) {
+  var failure = { error: SEARCH_FAILED }
+  var data
   try {
-    var data = JSON.parse(String(raw || "{}"))
-    var results = data && Array.isArray(data.results) ? data.results : []
-
-    var out = []
-    for (var i = 0; i < results.length && out.length < SEARCH_RESULTS; i++) {
-      var result = results[i]
-      if (!result || typeof result !== "object" || typeof result.name !== "string" || !result.name
-        || !inRange(result.latitude, 90) || !inRange(result.longitude, 180) || !fitsLocationRequest(result)) continue
-      var region = [result.admin1, result.country].filter(function(part) {
-        return typeof part === "string" && part !== ""
-      }).join(", ")
-      out.push({
-        name: result.name,
-        description: plainText(region, 256),
-        latitude: result.latitude,
-        longitude: result.longitude
-      })
-    }
-    return out
+    data = JSON.parse(raw)
   } catch (e) {
-    return []
+    return failure
   }
+  if (!isRecord(data)) return failure
+  if (data.error === HTTPS_UNSUPPORTED) return { error: HTTPS_UNSUPPORTED }
+  if (data.error || (data.results !== undefined && !Array.isArray(data.results))) return failure
+  // Open-Meteo omits results when there are no matches.
+  var results = data.results || []
+  var out = []
+  for (var i = 0; i < results.length && out.length < SEARCH_RESULTS; i++) {
+    var result = results[i]
+    if (!result || typeof result !== "object" || typeof result.name !== "string" || !result.name
+      || !inRange(result.latitude, 90) || !inRange(result.longitude, 180) || !fitsLocationRequest(result)) continue
+    var region = [result.admin1, result.country].filter(function(part) {
+      return typeof part === "string" && part !== ""
+    }).join(", ")
+    out.push({
+      name: result.name,
+      description: plainText(region, 256),
+      latitude: result.latitude,
+      longitude: result.longitude
+    })
+  }
+  return { results: out }
 }
 
 function locationCommit(text, suggestions, selectedIndex) {
@@ -120,18 +138,78 @@ function locationCommit(text, suggestions, selectedIndex) {
   return choices[index] || { name: name, latitude: null, longitude: null }
 }
 
+var INSTANT_VALUES = ["relative_humidity", "ultraviolet_index_clear_sky", "cloud_area_fraction", "wind_speed", "wind_speed_of_gust", "wind_from_direction"]
+var PERIODS = ["next_1_hours", "next_6_hours", "next_12_hours"]
+
+function optionalNumber(value) {
+  return value == null || (typeof value === "number" && isFinite(value))
+}
+
+function validPeriod(period) {
+  return period == null || (isRecord(period) && (period.summary == null || isRecord(period.summary))
+    && (period.details == null || (isRecord(period.details) && optionalNumber(period.details.precipitation_amount))))
+}
+
+function validForecastEntry(row) {
+  if (!row || typeof row.time !== "string" || !row.data || !row.data.instant) return false
+  var details = row.data.instant.details
+  // Rounding to tenths scales by ten, more than the Fahrenheit conversion's nine.
+  if (!details || typeof details.air_temperature !== "number" || !isFinite(details.air_temperature * 10)) return false
+  if (!INSTANT_VALUES.every(function(key) { return optionalNumber(details[key]) })
+    || !PERIODS.every(function(key) { return validPeriod(row.data[key]) })) return false
+  var time = row.time
+  if (time.length > 40 || !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(time)) return false
+  var date = new Date(time.slice(0, 10) + "T00:00:00Z")
+  return isFinite(Date.parse(time)) && isFinite(date.getTime()) && date.toISOString().slice(0, 10) === time.slice(0, 10)
+}
+
 function parseBundle(raw) {
   try {
-    var bundle = JSON.parse(String(raw || ""))
+    var bundle = typeof raw === "string" ? JSON.parse(raw) : raw
     if (!bundle || typeof bundle !== "object") return null
     var forecast = bundle.forecast
     var timeseries = forecast && forecast.properties ? forecast.properties.timeseries : null
-    if (!timeseries || !timeseries.length) return null
-    bundle.sun = bundle.sun || []
+    if (!forecast || forecast.type !== "Feature" || !Array.isArray(timeseries) || !timeseries.length || !timeseries.every(validForecastEntry)) return null
+    if (bundle.sun === undefined || bundle.sun === null) bundle.sun = []
+    if (!Array.isArray(bundle.sun)) return null
     bundle.stale = bundle.stale === true
     return bundle
   } catch (e) {
     return null
+  }
+}
+
+function numberInRange(value, minimum, maximum) {
+  return typeof value === "number" && isFinite(value) && value >= minimum && value <= maximum
+}
+
+function optionalPercent(value, fallback) {
+  if (value == null) return fallback
+  return numberInRange(value, 0, 100) ? round(value, 1) : null
+}
+
+function parseAurora(raw) {
+  var reply
+  try {
+    reply = JSON.parse(raw)
+  } catch (e) {
+    return null
+  }
+  if (!isRecord(reply)) return null
+  var a = reply.aurora
+  if (a === null) return { probability: 0, overhead: 0, horizon: 0, ttlSeconds: 0, available: false, stale: false }
+  if (!isRecord(a) || !numberInRange(a.probability, 0, 100) || !numberInRange(a.ttlSeconds, 1, 7200)) return null
+  var probability = round(a.probability, 1)
+  var overhead = optionalPercent(a.overhead, probability)
+  var horizon = optionalPercent(a.horizon, 0)
+  if (overhead === null || horizon === null) return null
+  return {
+    probability: probability,
+    overhead: overhead,
+    horizon: horizon,
+    ttlSeconds: Math.round(a.ttlSeconds),
+    available: true,
+    stale: reply.stale === true
   }
 }
 
@@ -199,6 +277,7 @@ function pointFromEntry(entry) {
     uvIndex: round(details.ultraviolet_index_clear_sky, 1),
     cloudCover: round(details.cloud_area_fraction, 0),
     windSpeed: round(details.wind_speed, 1),
+    windGust: round(details.wind_speed_of_gust, 1),
     windDirection: round(details.wind_from_direction, 0),
     symbol: validSymbol(summary.symbol_code),
     precipitation: round(periodDetails.precipitation_amount, 1),
@@ -217,9 +296,17 @@ function forecastPoints(bundle) {
   return points
 }
 
-function currentCondition(bundle) {
+function currentCondition(bundle, now) {
   var points = forecastPoints(bundle)
-  return points.length ? points[0] : null
+  if (!points.length) return null
+  if (!(now instanceof Date) || isNaN(now.getTime())) return points[0]
+  var currentTime = now.getTime()
+  var chosen = points[0]
+  for (var i = 1; i < points.length; i++) {
+    if (points[i].date.getTime() <= currentTime) chosen = points[i]
+    else break
+  }
+  return chosen
 }
 
 function sunForDate(bundle, dateKey) {
@@ -477,6 +564,14 @@ function wholeOrNull(value) {
   return typeof value === "number" && isFinite(value) ? Math.round(value) : null
 }
 
+function unavailableReason(state) {
+  if (state.unsupported) return "unsupported"
+  if (state.pending) return "pending"
+  if (!state.hasCoordinates) return "no-location"
+  if (!state.networkConnected) return "offline"
+  return "error"
+}
+
 // The `current()` IPC reply, compact JSON-ready. `state`:
 //   report, reportCurrent      WeatherService's last report and whether it is
 //                              for the configured place
@@ -493,10 +588,12 @@ function wholeOrNull(value) {
 function currentReply(state) {
   state = state || {}
   var report = state.report
-  var point = report && state.reportCurrent ? currentCondition(report) : null
+  var point = report && state.reportCurrent ? currentCondition(report, state.now) : null
   if (point && point.temperature !== null) {
     var units = state.units === "imperial" ? "imperial" : "metric"
     var convert = typeof state.convert === "function" ? state.convert : function(value) { return Math.round(value) }
+    var temperature = wholeOrNull(convert(point.temperature, units))
+    if (temperature === null) return { ok: false, reason: unavailableReason(state) }
     var translate = typeof state.translate === "function" ? state.translate : function(key) { return key }
     var days = forecastDays(report, state.now instanceof Date ? state.now : new Date())
     var today = days.length ? days[0] : null
@@ -504,7 +601,7 @@ function currentReply(state) {
     var fetched = new Date(report.fetchedAt)
     return {
       ok: true,
-      temperature: wholeOrNull(convert(point.temperature, units)),
+      temperature: temperature,
       unit: units === "imperial" ? "F" : "C",
       code: code,
       condition: plainText(translate(descriptionForSymbol(code)), REPLY_LIMITS.condition),
@@ -514,23 +611,21 @@ function currentReply(state) {
       updatedAt: isNaN(fetched.getTime()) ? "" : fetched.toISOString()
     }
   }
-  var reason = "error"
-  if (state.unsupported) reason = "unsupported"
-  else if (state.pending) reason = "pending"
-  else if (!state.hasCoordinates) reason = "no-location"
-  else if (!state.networkConnected) reason = "offline"
-  return { ok: false, reason: reason }
+  return { ok: false, reason: unavailableReason(state) }
 }
 
 if (typeof module !== "undefined") {
   module.exports = {
     HELPER: HELPER,
     HTTPS_UNSUPPORTED: HTTPS_UNSUPPORTED,
+    SEARCH_FAILED: SEARCH_FAILED,
+    isRecord: isRecord,
     parseLocationFile: parseLocationFile,
     parseResolvedLocation: parseResolvedLocation,
-    parseGeocodingResults: parseGeocodingResults,
+    parseGeocodingReply: parseGeocodingReply,
     locationCommit: locationCommit,
     parseBundle: parseBundle,
+    parseAurora: parseAurora,
     uvIndex: uvIndex,
     localDateKey: localDateKey,
     forecastPoints: forecastPoints,

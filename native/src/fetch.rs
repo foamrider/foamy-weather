@@ -28,7 +28,7 @@ pub fn main(args: &[OsString]) -> ExitCode {
 
 /// Two `\n`-terminated lines from stdin, read without waiting for EOF
 /// (the script's two `read -r`).
-fn read_two_lines(input: &mut impl Read) -> Option<(String, String)> {
+pub(crate) fn read_two_lines(input: &mut impl Read) -> Option<(String, String)> {
     let mut data = Vec::new();
     let mut byte = [0u8; 1];
     let mut lines = 0;
@@ -53,7 +53,98 @@ fn read_two_lines(input: &mut impl Read) -> Option<(String, String)> {
     Some((lines.next()?.to_string(), lines.next()?.to_string()))
 }
 
-/// The script's `valid_forecast` on content already bounded by size.
+/// A MET timeseries timestamp, including fractional seconds and numeric offsets.
+fn valid_timestamp(time: &str) -> bool {
+    if !(20..=40).contains(&time.len()) || !time.is_ascii() {
+        return false;
+    }
+    let (stamp, zone) = time.split_at(19);
+    let pattern = b"0000-00-00T00:00:00";
+    if !stamp.bytes().zip(pattern).all(|(b, &expected)| {
+        if expected == b'0' {
+            b.is_ascii_digit()
+        } else {
+            b == expected
+        }
+    }) {
+        return false;
+    }
+    let number = |part: &str| part.parse::<u32>().unwrap_or(u32::MAX);
+    let date = (
+        i64::from(number(&stamp[..4])),
+        number(&stamp[5..7]),
+        number(&stamp[8..10]),
+    );
+    if util::civil_from_days(util::days_from_civil(date.0, date.1, date.2)) != date
+        || number(&stamp[11..13]) >= 24
+        || number(&stamp[14..16]) >= 60
+        || number(&stamp[17..]) >= 60
+    {
+        return false;
+    }
+    let zone = if let Some(fraction) = zone.strip_prefix('.') {
+        let digits = fraction.bytes().take_while(u8::is_ascii_digit).count();
+        if digits == 0 {
+            return false;
+        }
+        &fraction[digits..]
+    } else {
+        zone
+    };
+    zone == "Z"
+        || (zone.len() == 6
+            && zone.starts_with(['+', '-'])
+            && zone.as_bytes()[3] == b':'
+            && zone[1..3].bytes().all(|b| b.is_ascii_digit())
+            && number(&zone[1..3]) < 24
+            && zone[4..].bytes().all(|b| b.is_ascii_digit())
+            && number(&zone[4..]) < 60)
+}
+
+fn optional_number(object: &Value, key: &str) -> bool {
+    object
+        .get(key)
+        .is_none_or(|value| value.is_null() || value.is_number())
+}
+
+fn valid_period(period: &Value) -> bool {
+    period.is_null()
+        || (period.is_object()
+            && period
+                .get("summary")
+                .is_none_or(|v| v.is_null() || v.is_object())
+            && period.get("details").is_none_or(|v| {
+                v.is_null() || (v.is_object() && optional_number(v, "precipitation_amount"))
+            }))
+}
+
+fn valid_forecast_entry(row: &Value) -> bool {
+    let Some(details) = row.pointer("/data/instant/details") else {
+        return false;
+    };
+    row.get("time")
+        .and_then(Value::as_str)
+        .is_some_and(valid_timestamp)
+        // The view multiplies Celsius by ten to round to tenths; its
+        // Fahrenheit conversion has a smaller intermediate factor of nine.
+        && details.get("air_temperature").and_then(Value::as_f64)
+            .is_some_and(|celsius| (celsius * 10.0).is_finite())
+        && [
+            "relative_humidity",
+            "ultraviolet_index_clear_sky",
+            "cloud_area_fraction",
+            "wind_speed",
+            "wind_speed_of_gust",
+            "wind_from_direction",
+        ]
+        .iter()
+        .all(|key| optional_number(details, key))
+        && ["next_1_hours", "next_6_hours", "next_12_hours"]
+            .iter()
+            .all(|key| row["data"].get(key).is_none_or(valid_period))
+}
+
+/// Validate every row before caching a download or using an existing cache.
 fn valid_forecast(data: &[u8]) -> bool {
     if data.is_empty() || data.len() > FORECAST_MAX_BYTES {
         return false;
@@ -65,7 +156,7 @@ fn valid_forecast(data: &[u8]) -> bool {
         && doc
             .pointer("/properties/timeseries")
             .and_then(Value::as_array)
-            .is_some_and(|series| !series.is_empty())
+            .is_some_and(|series| !series.is_empty() && series.iter().all(valid_forecast_entry))
 }
 
 /// The script's `valid_sun`: the sunrise and sunset times, when valid.
@@ -101,7 +192,7 @@ fn migrate(target: &Path, legacy: &[PathBuf], limit: usize, valid: impl Fn(&[u8]
 
 /// The Last-Modified the script would put in curl's config: an HTTP date
 /// of the plain characters only.
-fn plain_date(text: &str) -> Option<&str> {
+pub(crate) fn plain_date(text: &str) -> Option<&str> {
     (!text.is_empty()
         && text.len() <= 64
         && text
@@ -112,12 +203,18 @@ fn plain_date(text: &str) -> Option<&str> {
 
 /// The script's `save_meta`: MET's Expires (future, at most six hours
 /// ahead) and Last-Modified (`fallback` when the reply has none).
-fn save_meta(path: &Path, response: &http::Response, fallback: &str, now: i64) {
+pub(crate) fn save_meta_capped(
+    path: &Path,
+    response: &http::Response,
+    fallback: &str,
+    now: i64,
+    max_age: i64,
+) {
     let expires = response
         .header("expires")
         .and_then(util::http_date)
         .filter(|&e| e > now)
-        .map(|e| e.min(now + EXPIRES_MAX_AGE).to_string())
+        .map(|e| e.min(now + max_age).to_string())
         .unwrap_or_default();
     let last_modified = response
         .header("last-modified")
@@ -125,6 +222,10 @@ fn save_meta(path: &Path, response: &http::Response, fallback: &str, now: i64) {
         .unwrap_or(fallback);
     let last_modified = plain_date(last_modified).unwrap_or("");
     let _ = util::write_private(path, format!("{expires}\n{last_modified}\n").as_bytes());
+}
+
+fn save_meta(path: &Path, response: &http::Response, fallback: &str, now: i64) {
+    save_meta_capped(path, response, fallback, now, EXPIRES_MAX_AGE);
 }
 
 enum Download {
@@ -379,11 +480,12 @@ mod tests {
     #[test]
     fn documents_must_have_the_scripts_shape() {
         assert!(valid_forecast(
-            br#"{"type":"Feature","properties":{"timeseries":[{}]}}"#
+            br#"{"type":"Feature","properties":{"timeseries":[{"time":"2026-12-08T08:00:00Z","data":{"instant":{"details":{"air_temperature":0}}}}]}}"#
         ));
         for bad in [
             &br#"{"type":"Feature","properties":{"timeseries":[]}}"#[..],
             br#"{"type":"Feature","properties":{"timeseries":"wrong"}}"#,
+            br#"{"type":"Feature","properties":{"timeseries":[{}]}}"#,
             br#"{"type":"Point","properties":{"timeseries":[1]}}"#,
             br#"[{"type":"Feature"}]"#,
             br#"{"type":"Feature","properties":{"timeseries":[1]}} {}"#,
@@ -405,6 +507,32 @@ mod tests {
             sun_times(br#"{"properties":{"sunrise":{"time":""},"sunset":{"time":"b"}}}"#),
             None
         );
+    }
+
+    #[test]
+    fn timestamps_name_a_real_instant() {
+        for time in [
+            "2024-02-29T22:12:59Z",
+            "2026-08-11T11:30:00.123+01:30",
+            "2026-01-01T00:00:00-08:00",
+        ] {
+            assert!(valid_timestamp(time), "{time}");
+        }
+        for time in [
+            "invalid",
+            "2026-02-29T00:00:00Z",
+            "2026-13-01T00:00:00Z",
+            "2026-01-00T00:00:00Z",
+            "2026-01-01T24:00:00Z",
+            "2026-01-01T00:60:00Z",
+            "2026-01-01T00:00:60Z",
+            "2026-01-01T00:00:00.Z",
+            "2026-01-01T00:00:00+24:00",
+            "2026-01-01T00:00:00+00:60",
+            "2026-01-01T00:00:00++1:00",
+        ] {
+            assert!(!valid_timestamp(time), "{time}");
+        }
     }
 
     #[test]

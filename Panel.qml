@@ -25,6 +25,7 @@ Panel {
   property var anchorItem: null
   property var hostWidget: null
   property bool openedFromHotkey: false
+  property bool skyDemanded: false
   readonly property var barIdentity: hostWidget || root
   readonly property string entryId: hostWidget && hostWidget.moduleName ? hostWidget.moduleName : root.moduleName
   readonly property alias popup: weatherPopup
@@ -33,7 +34,7 @@ Panel {
   FoamyMember {
     id: member
     scope: "weather"
-    demanding: root.opened
+    demanding: root.opened && root.skyDemanded
   }
   // Every instance shows the same widget entry; the leader hands its settings
   // over, and itself, so the service entry's IPC can open its popup.
@@ -67,8 +68,10 @@ Panel {
   readonly property var preferences: Prefs.values(Preferences.fields, prefs.effectiveSettings)
   readonly property string units: preferences.units
   readonly property bool animations: preferences.animations
+  readonly property string backgroundTheme: preferences.backgroundTheme
   readonly property bool automaticLocation: WeatherService.automaticLocation
   readonly property var report: WeatherService.report
+  readonly property var aurora: WeatherService.aurora
   readonly property bool reportCurrent: WeatherService.reportCurrent
   readonly property bool loading: WeatherService.loading
   readonly property bool networkReady: WeatherService.networkReady
@@ -92,10 +95,10 @@ Panel {
 
   // Forecast rows exist only while the popup is shown (or fading out).
   readonly property bool contentActive: root.opened || weatherPopup.visible
-  property date now: new Date()
+  readonly property date now: WeatherService.now
   property int selectedDayIndex: 0
 
-  readonly property var current: Model.currentCondition(report)
+  readonly property var current: Model.currentCondition(report, now)
   readonly property string conditionIcon: current ? Model.iconForSymbol(current.symbol) : "\u{f0590}"
   readonly property string currentTemperature: current ? Preferences.temperature(current.temperature, units, FoamyI18n.number) : "--"
   readonly property string barLabel: conditionIcon + " " + currentTemperature
@@ -156,7 +159,7 @@ Panel {
   }
 
   function showPopup() {
-    now = new Date()
+    WeatherService.tickClock()
     root.controller.show()
     WeatherService.reloadLocations()
     WeatherService.refresh(false)
@@ -177,7 +180,7 @@ Panel {
   }
 
   function refresh(force) {
-    now = new Date()
+    WeatherService.tickClock()
     WeatherService.refresh(force === true)
   }
 
@@ -320,14 +323,6 @@ Panel {
   }
 
   Timer {
-    // Ages and the hourly rows follow the clock only while someone looks.
-    interval: 60 * 1000
-    running: root.opened
-    repeat: true
-    onTriggered: root.now = new Date()
-  }
-
-  Timer {
     id: geocodeDebounce
     interval: 300
     onTriggered: root.requestGeocode()
@@ -351,33 +346,22 @@ Panel {
         Qt.callLater(root.startGeocode)
       if (!geocodeProc.wanted)
         return
-      // No helper for this CPU: say so; searches only run on typing, never retried.
-      if (FoamyNative.unavailable(exitCode))
-        root.settingsError = FoamyNative.UNAVAILABLE_TEXT
-      else if (exitCode !== 0)
-        root.settingsError = "Could not search for a location"
+      if (exitCode !== 0) {
+        root.settingsError = FoamyNative.unavailable(exitCode) ? FoamyNative.UNAVAILABLE_TEXT : Model.SEARCH_FAILED
+        return
+      }
+      var response = Model.parseGeocodingReply(geocodeOutput.text)
+      if (response.error) {
+        root.settingsError = response.error
+        return
+      }
+      root.locationSuggestions = response.results
+      root.searchCompleted = true
+      root.suggestionIndex = 0
     }
     stdout: StdioCollector {
+      id: geocodeOutput
       waitForEnd: true
-      onStreamFinished: {
-        if (!geocodeProc.wanted)
-          return
-        var response
-        try {
-          response = JSON.parse(text)
-        } catch (error) {
-          if (root.settingsError !== FoamyNative.UNAVAILABLE_TEXT)
-            root.settingsError = "Could not search for a location"
-          return
-        }
-        if (response.error) {
-          root.settingsError = response.error === Model.HTTPS_UNSUPPORTED ? Model.HTTPS_UNSUPPORTED : "Could not search for a location"
-          return
-        }
-        root.locationSuggestions = Model.parseGeocodingResults(text)
-        root.searchCompleted = true
-        root.suggestionIndex = 0
-      }
     }
   }
 
@@ -458,8 +442,18 @@ Panel {
     centerOnBar: false
     body: Component {
       WeatherView {
+        id: popupView
         controller: root
         queue: prefs
+        backgroundTheme: root.backgroundTheme
+        skyClock: root.now
+        skyLocation: WeatherService.skyLocation
+        aurora: root.aurora
+        Binding {
+          target: root
+          property: "skyDemanded"
+          value: popupView.skyDemanded
+        }
       }
     }
   }

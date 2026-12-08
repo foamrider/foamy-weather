@@ -57,6 +57,28 @@
 //! - **Env**: `MET_WEATHER_USER_AGENT` (non-empty, printable ASCII; else the
 //!   default below), `MET_WEATHER_CACHE_MAX_AGE`, `MET_WEATHER_FORCE_MIN_AGE`.
 //!
+//! ## `aurora [--force]`
+//!
+//! - **stdin**: two `\n`-terminated lines, latitude then longitude (same
+//!   validation as `fetch`). Invalid coordinates or arguments answer
+//!   `{"aurora":null,"stale":false}` (exit 0) without a request.
+//! - **stdout**: `{"aurora":{"probability":<0..100>,"overhead":<0..100>,
+//!   "horizon":<0..100>,"ttlSeconds":<1..7200>},"stale":<bool>}` or
+//!   `{"aurora":null,"stale":false}`.
+//! - **HTTP & cache**: downloads NOAA SWPC's global OVATION Prime grid
+//!   (`https://services.swpc.noaa.gov/json/ovation_aurora_latest.json`, zero
+//!   coordinates in the URL, generic plugin User-Agent only, 3 s / 8 s, 2 MiB)
+//!   into `ovation-aurora.json` + `ovation-aurora.meta` (minimum automatic
+//!   freshness 900 s, stale fallback up to 2 h, model timestamp within ±3 h
+//!   checked before replacing a valid cache) and evaluates overhead +
+//!   poleward-horizon visibility locally.
+//!
+//! ## `read-settings PATH`
+//!
+//! A regular shell.json (up to 1 MiB) or weather.json/foamy-weather-location.json
+//! (up to 64 KiB), as UTF-8 on stdout. Exit 3 means absent. Other failures leave
+//! the previous settings in use.
+//!
 //! ## `location --set | --migrate` (was weather-location.sh)
 //!
 //! The searched place, `${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/
@@ -117,7 +139,8 @@
 //! ## HTTP (all requests)
 //!
 //! HTTPS GET over HTTP/1.1 (`Connection: close`) to `api.met.no`,
-//! `nominatim.openstreetmap.org` or `geocoding-api.open-meteo.com`, rustls
+//! `services.swpc.noaa.gov`, `nominatim.openstreetmap.org` or
+//! `geocoding-api.open-meteo.com`, rustls
 //! with Graviola and the system trust store (`SSL_CERT_FILE`/`SSL_CERT_DIR`
 //! honoured), every socket under `foamy_helper::net::DeadlineStream` with
 //! the request's absolute deadline. `User-Agent: foamy-weather
@@ -143,11 +166,13 @@
 use std::ffi::{OsStr, OsString};
 use std::process::ExitCode;
 
+mod aurora;
 mod fetch;
 mod geocode;
 mod http;
 mod location;
 mod resolve;
+mod settings;
 mod util;
 
 fn main() -> ExitCode {
@@ -157,12 +182,14 @@ fn main() -> ExitCode {
     let rest: Vec<OsString> = args.collect();
     match command.as_deref().and_then(OsStr::to_str) {
         Some("fetch") => fetch::main(&rest),
+        Some("aurora") => aurora::main(&rest),
         Some("location") => location::main(&rest),
         Some("resolve-location") => resolve::main(&rest),
+        Some("read-settings") => settings::main(&rest),
         Some("geocode") => geocode::main(&rest),
         _ => {
             eprintln!(
-                "Usage: foamy-weather-helper fetch [--force] | location --set|--migrate | resolve-location [--force] | geocode"
+                "Usage: foamy-weather-helper fetch [--force] | aurora [--force] | location --set|--migrate | resolve-location [--force] | geocode | read-settings PATH"
             );
             ExitCode::from(2)
         }

@@ -6,6 +6,7 @@ var fields = [
   { key: "units", type: "enum", options: ["metric", "imperial"], defaultValue: "metric" },
   { key: "automaticLocation", type: "boolean", defaultValue: false },
   { key: "animations", type: "boolean", defaultValue: true },
+  { key: "backgroundTheme", type: "enum", options: ["aurora", "fjord", "pixel"], defaultValue: "aurora" },
   { key: "refreshMinutes", type: "integer", min: 5, max: 1440, defaultValue: 30 },
   { key: "locationRefreshMinutes", type: "integer", min: 5, max: 1440, defaultValue: 15 },
   { key: "requestUserAgent", type: "string", maxLength: 200, pattern: "^[ -~]*$", defaultValue: "" }

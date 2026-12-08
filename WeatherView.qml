@@ -26,6 +26,11 @@ PanelKeyCatcher {
   // The FoamyPrefsQueue the settings save through, for the Settings page
   // (null in the preview).
   property QtObject queue: null
+  property string backgroundTheme: "aurora"
+  property date skyClock: new Date()
+  property var skyLocation: null
+  property var aurora: null
+  property bool offscreenSkyTest: false
 
   readonly property var forecastDays: c.contentActive && !c.editingLocation ? Model.forecastDays(c.report, c.now) : []
   readonly property var selectedDay: forecastDays.length ? forecastDays[Math.max(0, Math.min(c.selectedDayIndex, forecastDays.length - 1))] : null
@@ -52,9 +57,10 @@ PanelKeyCatcher {
   // The band's meta under the place: today's range, or what is missing.
   readonly property string headerMeta: !current ? (c.loading ? FoamyI18n.t("Loading weather…") : FoamyI18n.t("Waiting for weather")) : forecastDays.length ? FoamyI18n.t("High %1 · Low %2", [temperature(forecastDays[0].high), temperature(forecastDays[0].low)]) : ""
 
-  // The sky shader and its blur need a GPU renderer (known once the popup
-  // window exists) and weather to show.
-  readonly property var skyConditions: Scene.conditions(current, c.now, c.configuredLocationState)
+  // The sky shader needs a GPU renderer (known once the popup window exists)
+  // and weather to show. Follow the displayed report's coordinates while a
+  // location change is still loading.
+  readonly property var skyConditions: Scene.conditions(current, skyClock, skyLocation, aurora)
   readonly property bool skyAvailable: c.animations && GraphicsInfo.api !== GraphicsInfo.Software && GraphicsInfo.api !== GraphicsInfo.Unknown && skyConditions.available
   // 0 (night) … 1 (bright overcast, fog, snow by day); see Scene.brightness.
   readonly property real skyBrightness: Scene.brightness(skyConditions)
@@ -65,7 +71,8 @@ PanelKeyCatcher {
   readonly property color stripMuted: skyShown ? Qt.tint(FoamyPalette.background, Qt.alpha(FoamyPalette.text, lightTheme ? 0.92 : 0.86)) : FoamyPalette.secondaryText
   // Latched: a shader that failed once keeps the wash (no retry loop).
   property bool skyFailed: false
-  readonly property bool skyShown: skyAvailable && !skyFailed
+  readonly property bool skyShown: (skyAvailable || (offscreenSkyTest && skyConditions.available)) && !skyFailed
+  readonly property bool skyDemanded: skyShown && !blocked && (band.height <= 0 ? weatherScroll.contentY <= 0 : band.y + band.height > weatherScroll.contentY)
 
   function temperature(value) {
     return Preferences.temperature(value, c.units, FoamyI18n.number)
@@ -170,16 +177,22 @@ PanelKeyCatcher {
   Component {
     id: skyComponent
     WeatherBackground {
+      objectName: "weatherSky"
       anchors.fill: parent
+      theme: view.backgroundTheme
       current: view.current
-      now: view.c.now
-      location: view.c.configuredLocationState
+      now: view.skyClock
+      location: view.skyLocation
+      aurora: view.aurora
       // Drawn only while the popup shows it; a still frame under reduced motion.
       shown: view.c.opened && !view.c.editingLocation && band.y + band.height > weatherScroll.contentY
       animate: !FoamyMotion.reduceMotion
       surfaceColor: Commons.Color.popups.background
+      textColor: FoamyPalette.text
       lightTheme: view.lightTheme
       cornerRadius: band.topRadius
+      splashY: stripSlot.visible && strip.height > 0 ? band.height - FoamyStyle.bandPaddingBottom - strip.height : -1
+      splashMargin: FoamyStyle.padding
       onFailed: view.skyFailed = true
     }
   }
@@ -359,6 +372,7 @@ PanelKeyCatcher {
         // hero slot keeps clear of the Settings button on both sides; the
         // strip runs to the band's own padding instead.
         Item {
+          id: stripSlot
           visible: !!view.current
           Layout.fillWidth: true
           Layout.topMargin: FoamyStyle.gapLarge
