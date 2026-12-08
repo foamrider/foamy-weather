@@ -16,6 +16,7 @@ const { promisify } = require("node:util");
 const { gzipSync } = require("node:zlib");
 const test = require("node:test");
 const Model = require("../Model.js");
+const Preferences = require("../Preferences.js");
 
 const exec = promisify(execFile);
 const fakenet = path.join(__dirname, "fakenet.py");
@@ -170,10 +171,43 @@ test("accepts the exact byte limits and rejects one byte over", async t => {
   assert.ok((await f.run()).sun.every(day => day.sunrise === ""));
 });
 
+test("an overflowing temperature preserves the cached forecast", async t => {
+  const f = await fixture(t);
+  await f.run();
+  const original = await fs.readFile(f.forecastPath, "utf8");
+  const updated = JSON.parse(original);
+  const details = updated.properties.timeseries[0].data.instant.details;
+  for (const temperature of [1e308, -1e308]) {
+    details.air_temperature = temperature;
+    f.responses.forecast.body = JSON.stringify(updated);
+    const reply = await f.run(true);
+    assert.equal(reply.stale, true, "an unusable temperature must fail the refresh");
+    assert.deepEqual(reply.forecast, JSON.parse(original));
+    assert.equal(await fs.readFile(f.forecastPath, "utf8"), original);
+  }
+  // Keep the wire decimal: rounding it in the fixture would hide differences
+  // between the cache parser and the view at the last finite tenths value.
+  details.air_temperature = "wire-temperature";
+  const wire = JSON.stringify(updated);
+  for (const token of ["1.79769313486231569e307", "-1.79769313486231569e307", "-10.5"]) {
+    f.responses.forecast.body = wire.replace('"wire-temperature"', token);
+    details.air_temperature = Number(token);
+    const recovered = await f.run(true);
+    assert.equal(recovered.stale, false, "a temperature that still rounds to tenths must recover");
+    assert.deepEqual(recovered.forecast, updated);
+    const shown = Model.currentCondition(Model.parseBundle(recovered)).temperature;
+    for (const units of ["metric", "imperial"])
+      assert.ok(Number.isFinite(Preferences.converted(shown, units)), "the displayed degrees must be finite");
+  }
+});
+
 // One failure per layer: a document the helper refuses, an HTTP status, a cut
 // transfer and a broken decoder. The helper's unit tests list the other inputs.
 for (const [label, response] of Object.entries({
   "invalid schema": { body: '{"type":"Feature","properties":{"timeseries":"wrong"}}' },
+  "malformed row after a usable row": { body: JSON.stringify({
+    type: "Feature", properties: { timeseries: [...JSON.parse(forecast).properties.timeseries, {}] }
+  }) },
   "HTTP failure": { body: forecast, status: 503 },
   "interrupted transfer": { body: forecast, truncated: true },
   "invalid gzip": { body: forecast, invalidGzip: true }

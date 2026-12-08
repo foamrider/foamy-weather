@@ -57,6 +57,12 @@
 //! - **Env**: `MET_WEATHER_USER_AGENT` (non-empty, printable ASCII; else the
 //!   default below), `MET_WEATHER_CACHE_MAX_AGE`, `MET_WEATHER_FORCE_MIN_AGE`.
 //!
+//! ## `read-settings PATH`
+//!
+//! A regular shell.json (up to 1 MiB) or weather.json/foamy-weather-location.json
+//! (up to 64 KiB), as UTF-8 on stdout. Exit 3 means absent. Other failures leave
+//! the previous settings in use.
+//!
 //! ## `location --set | --migrate` (was weather-location.sh)
 //!
 //! The searched place, `${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/
@@ -148,6 +154,7 @@ mod geocode;
 mod http;
 mod location;
 mod resolve;
+mod settings;
 mod util;
 
 fn main() -> ExitCode {
@@ -159,10 +166,11 @@ fn main() -> ExitCode {
         Some("fetch") => fetch::main(&rest),
         Some("location") => location::main(&rest),
         Some("resolve-location") => resolve::main(&rest),
+        Some("read-settings") => settings::main(&rest),
         Some("geocode") => geocode::main(&rest),
         _ => {
             eprintln!(
-                "Usage: foamy-weather-helper fetch [--force] | location --set|--migrate | resolve-location [--force] | geocode"
+                "Usage: foamy-weather-helper fetch [--force] | location --set|--migrate | resolve-location [--force] | geocode | read-settings PATH"
             );
             ExitCode::from(2)
         }

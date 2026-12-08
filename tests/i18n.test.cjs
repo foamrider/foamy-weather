@@ -45,7 +45,7 @@ test('every key the plugin and its helper emit has a catalog entry', () => {
   for (const [, key] of sources.matchAll(/FoamyI18n\.tn?\("((?:[^"\\]|\\.)*)"/g)) assert.ok(Object.hasOwn(I.en, key), `missing catalog key: ${key}`);
   // Errors travel as keys: `settingsError = "…"`, `setError("…")`, and a
   // fallback after `||` on an error assignment.
-  const errors = new Set();
+  const errors = new Set([Model.parseGeocodingReply("null").error]);
   for (const [, key] of sources.matchAll(/(?:settingsError = |setError\()"([^"]+)"/g)) errors.add(key);
   for (const [, key] of sources.matchAll(/Error = [^\n]*\|\| "([^"]+)"/g)) errors.add(key);
   assert.ok(errors.size >= 7, `error keys found: ${[...errors].join(' | ')}`);
