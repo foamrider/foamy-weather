@@ -10,8 +10,9 @@ publish = false
 # reads, the panic hook, absolute network deadlines, and HTTPS through rustls
 # with Graviola and the system trust store (`tls`).
 foamy-helper = { path = "../kit/rust/foamy-helper", features = ["tls"] }
-# MET, Nominatim and Open-Meteo replies, the location files.
-serde_json = "1"
+# Decode decimal temperatures to the same nearest f64 as JSON.parse, so the
+# cache and the view agree at the overflow boundary for rounding to tenths.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 # openat/fstat/utimensat/linkat without following symlinks, the umask, uids.
 rustix = { version = "1.1", default-features = false, features = ["std", "fs", "process"] }
 # The cache file names (sha256 of the rounded coordinates, as sha256sum did);

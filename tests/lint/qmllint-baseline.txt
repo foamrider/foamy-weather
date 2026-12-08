@@ -27,7 +27,6 @@ Panel.qml: missing-property: Member "switchPanelFrom" not found on type "QObject
 Panel.qml: missing-property: Member "switchPanelFrom" not found on type "QObject" | return root.bar.switchPanelFrom(root.barIdentity, direction)
 WeatherBackground.qml: missing-property: Member "background" not found on type "QObject" | property color surfaceColor: Commons.Color.popups.background
 WeatherConditionIcon.qml: missing-property: Member "text" not found on type "QObject" | shadowColor: Commons.Color.popups.text
-WeatherService.qml: block-scope-var-declaration: var declaration in block scope is hoisted to function scope | var response = JSON.parse(raw || "{}")
 WeatherService.qml: import: Type WeatherService not declared as singleton in qmldir but using pragma Singleton
 WeatherService.qml: missing-property: Member "generation" not found on type "Process" | onStreamFinished: root.finishLocation(text, root.locationProc.generation)
 WeatherService.qml: missing-property: Member "generation" not found on type "Process" | onStreamFinished: root.finishWeather(text, root.weatherProc.generation, root.weatherProc.query, root.weatherProc.locationName)

@@ -153,8 +153,8 @@ QtObject {
   }
 
   function reloadLocations() {
-    locationFile.reload()
-    localLocationFile.reload()
+    locationFile.readFile()
+    localLocationFile.readFile()
   }
 
   // A current() call: start on demand and stay up 30 minutes after it.
@@ -165,7 +165,7 @@ QtObject {
 
   // Starting, loading, retrying, resolving the automatic location, or
   // waiting for the network to settle: an answer is on its way.
-  readonly property bool pending: active && (loading || retryTimer.running || locationMigrateProc.running || resolvingLocation || locationRetryTimer.running || (networkConnected && !networkSettled))
+  readonly property bool pending: active && (loading || retryTimer.running || locationMigrateProc.running || locationFile.reading || localLocationFile.reading || resolvingLocation || locationRetryTimer.running || (networkConnected && !networkSettled))
 
   // The `current()` IPC reply (compact JSON; Model.currentReply). Never
   // waits: an idle service starts and answers "pending" until it has data.
@@ -276,8 +276,9 @@ QtObject {
       return
     }
     raw = String(raw || "").trim()
+    var response
     try {
-      var response = JSON.parse(raw || "{}")
+      response = JSON.parse(raw || "{}")
       if (response.error) {
         setError(response.error, response.values)
         scheduleRetry()
@@ -289,7 +290,7 @@ QtObject {
       return
     }
 
-    var parsed = Model.parseBundle(raw)
+    var parsed = Model.isRecord(response) ? Model.parseBundle(response) : null
     if (!parsed) {
       setError("Invalid response from MET Norway")
       scheduleRetry()
@@ -334,22 +335,26 @@ QtObject {
 
   // The searched place (localLocationFile) first, then Omarchy's own weather
   // location; both are state.
-  property FileView locationFile: FileView {
+  property WeatherFileReader locationFile: WeatherFileReader {
     path: root.settingsRoot + "/weather.json"
     watchChanges: root.active
-    printErrors: false
-    onFileChanged: reload()
-    onLoaded: root.storedLocationState = Model.parseLocationFile(text())
-    onLoadFailed: root.storedLocationState = Model.parseLocationFile("")
+    onReadFinished: function (exitCode, contents) {
+      if (exitCode === 0)
+        root.storedLocationState = Model.parseLocationFile(contents, root.storedLocationState)
+      else if (exitCode === 3)
+        root.storedLocationState = Model.parseLocationFile("")
+    }
   }
 
-  property FileView localLocationFile: FileView {
+  property WeatherFileReader localLocationFile: WeatherFileReader {
     path: root.settingsRoot + "/foamy-weather-location.json"
     watchChanges: root.active
-    printErrors: false
-    onFileChanged: reload()
-    onLoaded: root.localLocationState = Model.parseLocationFile(text())
-    onLoadFailed: root.localLocationState = Model.parseLocationFile("")
+    onReadFinished: function (exitCode, contents) {
+      if (exitCode === 0)
+        root.localLocationState = Model.parseLocationFile(contents, root.localLocationState)
+      else if (exitCode === 3)
+        root.localLocationState = Model.parseLocationFile("")
+    }
   }
 
   property Timer networkSettleTimer: Timer {

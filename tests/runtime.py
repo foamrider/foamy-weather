@@ -149,7 +149,41 @@ ShellRoot {
     wait.waitFor(function() {
       return !Weather.WeatherService.locationMigrateProc.running
         && Weather.WeatherService.localLocationState.name === "Legacy Town"
-    }, 30000, function(ok) { if (ok) step0(); else finish() }, "the legacy location is migrated")
+        && Weather.WeatherService.serviceSettings.units === "imperial"
+    }, 30000, function(ok) { if (ok) checkFileReads(); else finish() }, "the legacy location and settings are loaded")
+  }
+
+  // Write only in the fixture HOME. Wait for the worker that handled each
+  // replacement before checking the service or restoring the original file.
+  FileView { id: writer; preload: false; blockLoading: true; blockAllReads: true; blockWrites: true; printErrors: false }
+  function checkFileReads() {
+    var weather = Weather.WeatherService
+    var place = JSON.stringify({ name: "Other town", latitude: 1, longitude: 2 })
+    var shellConfig = '{"plugins":[{"id":"foamy.weather","units":"metric"}]}'
+    var cases = [
+      [service.configFile, shellConfig, 1048576, function() { return weather.serviceSettings.units }, "imperial", "metric"],
+      [weather.localLocationFile, place, 65536, function() { return weather.localLocationState.name }, "Legacy Town", "Other town"]
+    ]
+    function probe(i) {
+      if (i === cases.length) { step0(); return }
+      var c = cases[i], reader = c[0]
+      writer.path = reader.path
+      writer.reload()
+      var original = writer.text()
+      function replace(text, follow) {
+        function completed() { reader.readFinished.disconnect(completed); Qt.callLater(follow) }
+        reader.readFinished.connect(completed)
+        writer.setText(text)
+      }
+      replace(c[1].padEnd(c[2] + 1), function() {
+        shell.check(c[3]() === c[4], "oversized " + reader.path.split("/").pop() + " preserves the previous settings")
+        replace(c[1].padEnd(c[2]), function() {
+          shell.check(c[3]() === c[5], "a replacement at the byte limit applies after a failed read")
+          replace(original, function() { probe(i + 1) })
+        })
+      })
+    }
+    probe(0)
   }
 
   readonly property var sample: ({ forecast: { type: "Feature", properties: { timeseries: [
@@ -186,6 +220,25 @@ ShellRoot {
     report.query = Weather.WeatherService.coordinateQuery
     report.locationName = "Bergen"
     Weather.WeatherService.report = report
+    var malformed = JSON.parse(JSON.stringify(shell.sample))
+    malformed.forecast.properties.timeseries.push({})
+    for (var [problem, raw] of [["a malformed forecast row", JSON.stringify(malformed)],
+                                ["a string instead of a forecast object", JSON.stringify(JSON.stringify(shell.sample))]]) {
+      Weather.WeatherService.finishWeather(raw, Weather.WeatherService.weatherGeneration, report.query, "Bad")
+      shell.check(Weather.WeatherService.report.locationName === "Bergen"
+        && Weather.WeatherService.errorMessage === "Invalid response from MET Norway" && !Weather.WeatherService.loading,
+        problem + " leaves the good report visible and explains the failure")
+    }
+    var extreme = JSON.parse(JSON.stringify(shell.sample))
+    for (var temperature of [1e308, -1e308]) {
+      extreme.forecast.properties.timeseries[0].data.instant.details.air_temperature = temperature
+      Weather.WeatherService.finishWeather(JSON.stringify(extreme), Weather.WeatherService.weatherGeneration, report.query, "Bergen")
+      var reading = shell.current()
+      shell.check(a.currentTemperature === "13°" && reading && reading.ok && reading.temperature === 13
+        && reading.high === 13 && reading.low === 13 && Weather.WeatherService.errorMessage === "Invalid response from MET Norway",
+        "an overflowing temperature leaves the bar and current() readings intact: " + JSON.stringify(reading))
+    }
+    Weather.WeatherService.finishWeather(JSON.stringify(shell.sample), Weather.WeatherService.weatherGeneration, report.query, "Bergen")
     shell.go(function() { return a.reportCurrent }, "the report is current for Bergen", step1)
   }
 

@@ -69,7 +69,8 @@ one IPC target: the service answers `foamy.weather` while it is loaded (the
 popup functions reach the widget's popup and do nothing without one), and the
 widget answers only when no service is loaded. Settings come from the widget
 while one exists, else from the `plugins[]` entry, else from the bar entry.
-The service only reads `shell.json`.
+The service opens `shell.json` read-only and accepts files up to 1 MiB.
+If a read fails, the service keeps the last settings.
 
 `omarchy-shell foamy.weather current` (or, from a plugin, foamy-kit's
 `FoamyPeerIpc`) returns one line of JSON and never waits for the network:
@@ -124,7 +125,9 @@ The searched location is stored, owner-only, in
 `~/.config/omarchy/weather-location.local.json`: when the widget starts, a
 valid location there is copied to state if the new file does not exist. The
 original stays in config so edits and extra fields survive the migration.
-An existing state file takes precedence.
+An existing state file takes precedence. Each location file can hold up to
+64 KiB. A failed read keeps the previous location. Removing the searched
+location restores the stock location.
 
 ## Privacy and network use
 
