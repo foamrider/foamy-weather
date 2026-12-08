@@ -92,6 +92,10 @@ test("automatic location replies", () => {
 
 const parsed = Model.parseBundle(JSON.stringify(bundle))
 test("bundle", () => {
+  for (const timeseries of ["x", { length: 2 }]) {
+    assert.equal(Model.parseBundle(JSON.stringify({ forecast: { properties: { timeseries } } })), null)
+  }
+  assert.equal(Model.parseBundle(JSON.stringify({ ...bundle, sun: { length: 2 } })), null)
   assert.ok(parsed)
   assert.equal(Model.parseBundle('{"forecast":{}}'), null)
 })

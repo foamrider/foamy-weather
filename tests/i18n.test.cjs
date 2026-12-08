@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const precipitationSymbols = require('./precipitation-symbols.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
@@ -65,12 +66,7 @@ test('every text the popup shows has a catalog entry', () => {
   const codes = ['cloudy', 'fog'];
   for (const base of ['clearsky', 'fair', 'partlycloudy'])
     for (const suffix of ['_day', '_night', '_polartwilight']) codes.push(base + suffix);
-  for (const weight of ['light', '', 'heavy'])
-    for (const precipitation of ['rain', 'sleet', 'snow'])
-      for (const showers of ['', 'showers'])
-        for (const thunder of ['', 'andthunder'])
-          for (const suffix of ['', '_day', '_night', '_polartwilight'])
-            codes.push(weight + precipitation + showers + thunder + suffix);
+  for (const { symbol } of precipitationSymbols()) codes.push(symbol)
   // MET's own spelling of two codes (double "s").
   codes.push('lightssleetshowersandthunder_day', 'lightssnowshowersandthunder_night');
   for (const code of codes) {

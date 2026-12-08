@@ -126,8 +126,9 @@ function parseBundle(raw) {
     if (!bundle || typeof bundle !== "object") return null
     var forecast = bundle.forecast
     var timeseries = forecast && forecast.properties ? forecast.properties.timeseries : null
-    if (!timeseries || !timeseries.length) return null
-    bundle.sun = bundle.sun || []
+    if (!Array.isArray(timeseries) || !timeseries.length) return null
+    if (bundle.sun === undefined || bundle.sun === null) bundle.sun = []
+    if (!Array.isArray(bundle.sun)) return null
     bundle.stale = bundle.stale === true
     return bundle
   } catch (e) {
@@ -477,6 +478,14 @@ function wholeOrNull(value) {
   return typeof value === "number" && isFinite(value) ? Math.round(value) : null
 }
 
+function unavailableReason(state) {
+  if (state.unsupported) return "unsupported"
+  if (state.pending) return "pending"
+  if (!state.hasCoordinates) return "no-location"
+  if (!state.networkConnected) return "offline"
+  return "error"
+}
+
 // The `current()` IPC reply, compact JSON-ready. `state`:
 //   report, reportCurrent      WeatherService's last report and whether it is
 //                              for the configured place
@@ -514,12 +523,7 @@ function currentReply(state) {
       updatedAt: isNaN(fetched.getTime()) ? "" : fetched.toISOString()
     }
   }
-  var reason = "error"
-  if (state.unsupported) reason = "unsupported"
-  else if (state.pending) reason = "pending"
-  else if (!state.hasCoordinates) reason = "no-location"
-  else if (!state.networkConnected) reason = "offline"
-  return { ok: false, reason: reason }
+  return { ok: false, reason: unavailableReason(state) }
 }
 
 if (typeof module !== "undefined") {
